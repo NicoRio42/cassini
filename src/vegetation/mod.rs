@@ -1,3 +1,5 @@
+pub(crate) mod areas;
+
 use crate::{
     config::Config,
     constants::{

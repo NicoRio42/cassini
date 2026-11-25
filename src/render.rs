@@ -11,7 +11,7 @@ use crate::vectors::{
     get_map_features_from_osm_file, get_map_features_from_osm_shapefiles,
     render_map_with_osm_vector_shapes,
 };
-use crate::vegetation_areas::get_vegetation_features;
+use crate::vegetation::areas::get_vegetation_features;
 use crate::{
     cliffs::features::get_cliff_features,
     cliffs::raster::render_cliffs,

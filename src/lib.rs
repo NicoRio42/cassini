@@ -30,4 +30,3 @@ pub(crate) mod ui;
 pub(crate) mod update;
 pub(crate) mod vectors;
 pub(crate) mod vegetation;
-pub(crate) mod vegetation_areas;
