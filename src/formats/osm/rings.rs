@@ -284,7 +284,7 @@ fn is_point_on_ring_boundary((test_x, test_y): (f64, f64), ring: &[LonLat]) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::osm_import::test_support::ring;
+    use crate::formats::osm::test_support::ring;
 
     fn square(min: f64, max: f64) -> Ring {
         ring(&[(min, min), (min, max), (max, max), (max, min), (min, min)])

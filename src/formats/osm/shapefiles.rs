@@ -11,7 +11,7 @@ use shapefile::dbase::{
 use super::{AreaFeature, AreaSource, LineFeature, Tag};
 use crate::{
     error::{Result, ResultContext},
-    shapefile_output::write_shapefile,
+    formats::shapefile::write_shapefile,
 };
 
 /// The `[lines] attributes` of the default `osmconf.ini`.
@@ -349,8 +349,8 @@ pub(super) fn write_multipolygons(path: &Path, areas: &[AreaFeature]) -> Result<
 mod tests {
     use super::*;
     use crate::{
+        formats::osm::{convert_osm_file_to_shapefiles, test_support::tags},
         geo::projection::wgs84_to_lambert93,
-        osm_import::{convert_osm_file_to_shapefiles, test_support::tags},
     };
     use shapefile::{dbase::Record, Polygon, PolygonRing, Polyline};
 

@@ -37,7 +37,7 @@ use crate::{
     error::{CassiniError, Result, ResultContext, TileId},
     external_dem::read_external_dem,
     files::{check_not_an_artifact, remove_artifacts},
-    point_reader::PointReader,
+    formats::las::PointReader,
     raster::grid::{Compression, Grid, Sample},
     raster::mosaic::paste_with_buffer,
     tile::EXTENT_FILE_NAME,
@@ -883,7 +883,7 @@ fn voxel_index(coordinate: f64, origin: f64) -> i32 {
 /// LiDAR tiles for tests.
 #[cfg(test)]
 pub mod test_tiles {
-    use crate::{point_reader::test_files::write_points, raster::grid::Grid};
+    use crate::{formats::las::test_files::write_points, raster::grid::Grid};
     use las::{point::Classification, Point};
     use std::path::Path;
 

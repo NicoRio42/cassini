@@ -1,4 +1,4 @@
-use crate::osm_import::{read_osm_file, Tag};
+use crate::formats::osm::{read_osm_file, Tag};
 use crate::{
     coastlines::get_polygon_with_holes_from_coastlines,
     constants::{BUFFER, COASTLINE_EDGE_BUFFER},
@@ -493,8 +493,8 @@ fn parse_other_tags(raw_other_tags: &str) -> HashMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formats::osm::convert_osm_file_to_shapefiles;
     use crate::geo::projection::wgs84_to_lambert93;
-    use crate::osm_import::convert_osm_file_to_shapefiles;
     use std::{collections::HashMap, fs};
 
     /// A square of nodes 1–4, a smaller one of nodes 5–8 inside it, and ways

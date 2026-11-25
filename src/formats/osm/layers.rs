@@ -277,7 +277,7 @@ fn build_multipolygon(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::osm_import::{parse::parse_osm, test_support::tags};
+    use crate::formats::osm::{parse::parse_osm, test_support::tags};
 
     /// An OSM file with `before`, nodes 1–4 at the corners of a 0.01° square,
     /// nodes 5–8 at the corners of a smaller square inside it, nodes 9–12 at

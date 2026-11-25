@@ -6,10 +6,9 @@
 
 pub mod cli;
 pub mod error;
+pub mod formats;
 pub mod geo;
-pub mod osm_import;
 pub mod raster;
-pub mod shapefile_output;
 
 pub(crate) mod batch;
 pub(crate) mod canvas;
@@ -31,7 +30,6 @@ pub(crate) mod merge;
 pub(crate) mod ocad_export;
 pub(crate) mod ocad_merge;
 pub(crate) mod ocd;
-pub(crate) mod point_reader;
 pub(crate) mod pullautin_contours_render;
 pub(crate) mod pullautin_smooth_contours;
 pub(crate) mod render;

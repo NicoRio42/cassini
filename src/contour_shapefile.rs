@@ -3,7 +3,7 @@
 
 use std::{io::Write, path::Path};
 
-use crate::shapefile_output::write_shapefile;
+use crate::formats::shapefile::write_shapefile;
 use shapefile::{
     dbase::{FieldIOError, FieldName, FieldWriter, TableWriterBuilder, WritableRecord},
     Point, Polyline,
@@ -57,7 +57,7 @@ pub fn write_contour_shapefile(path: &Path, lines: &[ContourLine]) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shapefile_output::LAMBERT_93_ESRI_WKT;
+    use crate::formats::shapefile::LAMBERT_93_ESRI_WKT;
     use shapefile::{dbase::FieldValue, Reader};
     use std::fs;
 
