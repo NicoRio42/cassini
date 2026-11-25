@@ -13,9 +13,9 @@ use crate::{
     config::Config,
     constants::{BUFFER, VEGETATION_BLOCK_SIZE},
     error::Result,
-    map_features::{AreaSymbol, Extent, MapFeature},
+    map::features::{AreaSymbol, Extent, MapFeature},
+    map::trace::{FeatureSink, Shapes, Tracer, NUDGE, SLIVER_AREA},
     tile::Tile,
-    vectorization::{FeatureSink, Shapes, Tracer, NUDGE, SLIVER_AREA},
     vegetation::{
         vegetation_interior, NoDataHandling, UndergrowthMode, VegetationRasters,
         LOW_DENSITY_BLUR_RADIUS, MEDIUM_DENSITY_BLUR_RADIUS,

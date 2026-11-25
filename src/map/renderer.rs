@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    canvas::Canvas,
     constants::{
         _MAJOR_POWERLINE_INNER_WIDTH, _MAJOR_POWERLINE_OUTER_WIDTH, BUILDING_OUTLINE_WIDTH,
         CROSSABLE_WATERCOURSE_WIDTH, DOUBLE_TRACK_WIDE_ROAD_INNER_WIDTH,
@@ -17,7 +16,8 @@ use crate::{
     },
     error::Result,
     geo::transform::RenderTransform,
-    map_features::get_polygon_areas,
+    map::canvas::Canvas,
+    map::features::get_polygon_areas,
 };
 use shapefile::{
     record::{polygon::GenericPolygon, polyline::GenericPolyline},

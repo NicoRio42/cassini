@@ -1,7 +1,7 @@
 use crate::{
     error::{CassiniError, Result, ResultContext},
     files::remove_if_exists,
-    map_features::{
+    map::features::{
         clip_line_part, clip_ring, get_polygon_areas, AreaSymbol, Extent, LineSymbol, MapFeature,
         PointSymbol,
     },

@@ -2,11 +2,11 @@ use log::{info, warn};
 use std::{path::Path, time::Instant};
 
 use crate::{
-    canvas::Canvas,
     config::Config,
     constants::MAX_MERGED_PIXEL_WIDTH_AND_HEIGHT,
     error::{CassiniError, Result, ResultContext},
     geo::transform::{PixelGrid, PixelRect, RenderTransform},
+    map::canvas::Canvas,
     tile::TileWithNeighbors,
 };
 

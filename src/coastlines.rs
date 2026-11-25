@@ -2,7 +2,7 @@ use crate::{
     constants::COASTLINE_EDGE_BUFFER,
     error::{CassiniError, Result},
     geo::geometry::{does_polyline_intersect_tile, does_segment_intersect_tile},
-    map_features::is_point_in_ring,
+    map::features::is_point_in_ring,
 };
 use shapefile::{
     record::{polygon::GenericPolygon, polyline::GenericPolyline},

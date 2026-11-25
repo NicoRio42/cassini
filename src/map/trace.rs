@@ -4,7 +4,7 @@
 
 use crate::{
     error::{Result, ResultContext},
-    map_features::{AreaSymbol, Extent, MapFeature},
+    map::features::{AreaSymbol, Extent, MapFeature},
 };
 use contour::ContourBuilder;
 use i_overlay::{

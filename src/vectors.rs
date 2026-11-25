@@ -5,8 +5,8 @@ use crate::{
     error::{Result, ResultContext},
     geo::geometry::does_polyline_intersect_tile,
     geo::transform::RenderTransform,
-    map_features::{AreaSymbol, Extent, LineSymbol, MapFeature, PointSymbol},
-    map_renderer::MapRenderer,
+    map::features::{AreaSymbol, Extent, LineSymbol, MapFeature, PointSymbol},
+    map::renderer::MapRenderer,
     tile::Tile,
 };
 use log::info;

@@ -9,7 +9,7 @@ use std::time::Instant;
 use crate::constants::{BUFFER, PURPLE};
 use crate::contour_shapefile::{contour_table, ContourRecord};
 use crate::geo::transform::RenderTransform;
-use crate::map_features::{LineSymbol, MapFeature};
+use crate::map::features::{LineSymbol, MapFeature};
 use crate::pullautin_smooth_contours::SmoothedContour;
 use crate::{
     constants::{BROWN, TRANSPARENT},

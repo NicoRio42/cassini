@@ -3,7 +3,7 @@ use crate::contours::generate_contours_with_pullautin_algorithme;
 use crate::error::{CassiniError, Result, ResultContext, TileId};
 use crate::files::{remove_artifacts, remove_shapefile_artifacts};
 use crate::geo::transform::RenderTransform;
-use crate::map_features::MapFeature;
+use crate::map::features::MapFeature;
 use crate::ocad_export::{SPILLED_OBJECTS_FILE_NAME, TILE_OCD_FILE_NAME};
 use crate::ocd::OcdTemplate;
 use crate::raster::grid::Grid;

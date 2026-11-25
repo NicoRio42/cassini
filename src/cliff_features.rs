@@ -27,10 +27,10 @@ use crate::{
     constants::{BUFFER, CLIFF_THICKNESS_1, CLIFF_THICKNESS_2, DEM_BLOCK_SIZE},
     error::{CassiniError, Result},
     lidar::dem_with_buffer::DEM_WITH_BUFFER_FILE_NAME,
-    map_features::{AreaSymbol, Extent, LineSymbol, MapFeature, PointSymbol},
+    map::features::{AreaSymbol, Extent, LineSymbol, MapFeature, PointSymbol},
+    map::trace::{simplify_line, simplify_ring, FeatureSink, PinnedLines, Tracer, SLIVER_AREA},
     raster::grid::Grid,
     tile::Tile,
-    vectorization::{simplify_line, simplify_ring, FeatureSink, PinnedLines, Tracer, SLIVER_AREA},
 };
 use contour::ContourBuilder;
 use image::{GrayImage, Luma};
@@ -1141,7 +1141,7 @@ fn smooth(points: &[[f64; 2]], closed: bool) -> Vec<[f64; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::map_features::clip_line_part;
+    use crate::map::features::clip_line_part;
 
     fn extent(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Extent {
         Extent {
