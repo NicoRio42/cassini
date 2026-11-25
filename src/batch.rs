@@ -1,8 +1,8 @@
 use crate::{
     config::Config,
-    dem::{check_dem_with_buffer, create_dem_with_buffer},
     error::{CassiniError, Result, ResultContext, Stage, TileId},
     files::{is_input_file, remove_if_exists, GEOTIFF_EXTENSIONS, LAZ_EXTENSIONS},
+    lidar::dem_with_buffer::{check_dem_with_buffer, create_dem_with_buffer},
     lidar::{
         read_tile_id, read_vegetation_layers, run_dem_pass, VegetationByHeightPass,
         VegetationLayers, VEGETATION_LAYERS_FILE_NAME,
@@ -670,9 +670,9 @@ mod tests {
     use crate::{
         config::Config,
         constants::{WHITE, YELLOW},
-        dem::{read_dem_with_buffer, DEM_WITH_BUFFER_FILE_NAME},
         error::{CassiniError, TileId},
         geo::transform::RenderTransform,
+        lidar::dem_with_buffer::{read_dem_with_buffer, DEM_WITH_BUFFER_FILE_NAME},
         lidar::{
             test_tiles::{
                 counts_in, vegetation_counts, write_tile, write_tile_at, CELLS, MIN_X, MIN_Y,

@@ -25,8 +25,8 @@
 use crate::{
     config::Config,
     constants::{BUFFER, CLIFF_THICKNESS_1, CLIFF_THICKNESS_2, DEM_BLOCK_SIZE},
-    dem::DEM_WITH_BUFFER_FILE_NAME,
     error::{CassiniError, Result},
+    lidar::dem_with_buffer::DEM_WITH_BUFFER_FILE_NAME,
     map_features::{AreaSymbol, Extent, LineSymbol, MapFeature, PointSymbol},
     raster::grid::Grid,
     tile::Tile,

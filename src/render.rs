@@ -15,7 +15,7 @@ use crate::vegetation_areas::get_vegetation_features;
 use crate::{
     cliff_features::get_cliff_features,
     cliffs::render_cliffs,
-    dem::{create_contours_and_slopes, read_dem_with_buffer},
+    lidar::dem_with_buffer::{create_contours_and_slopes, read_dem_with_buffer},
     tile::Tile,
     vegetation::{render_vegetation, UndergrowthMode},
 };
@@ -46,7 +46,7 @@ pub struct OcadOptions {
 }
 
 /// Renders the tile to `full-map.png` from its filled DEM with buffer
-/// (`dem_with_buffer.tif`, see [`crate::dem::DEM_WITH_BUFFER_FILE_NAME`]),
+/// (`dem_with_buffer.tif`, see [`crate::lidar::dem_with_buffer::DEM_WITH_BUFFER_FILE_NAME`]),
 /// vegetation density rasters and vector data. Returns the map features to
 /// export when the OCAD export is requested.
 pub fn render_tile_map(

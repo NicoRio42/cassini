@@ -19,8 +19,6 @@ pub(crate) mod config;
 pub(crate) mod constants;
 pub(crate) mod contour_shapefile;
 pub(crate) mod contours;
-pub(crate) mod dem;
-pub(crate) mod external_dem;
 pub(crate) mod files;
 pub(crate) mod lidar;
 pub(crate) mod map_features;

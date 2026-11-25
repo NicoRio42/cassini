@@ -21,6 +21,8 @@
 //!   `filters.hag_dem` opens the DEM before `writers.gdal` has written it.
 //!   PDAL up to 2.9 ignores that error and leaves every height at 0, so no
 //!   point was reclassified.
+pub(crate) mod dem_with_buffer;
+pub(crate) mod external_dem;
 
 use clap::ValueEnum;
 use las::{Bounds, PointData};
@@ -33,11 +35,13 @@ use std::time::Instant;
 
 use crate::{
     constants::{DEM_BLOCK_SIZE, VEGETATION_BLOCK_SIZE},
-    dem::{fill_dem_with_buffer, write_dem_with_buffer, DEM_WITH_BUFFER_FILE_NAME},
     error::{CassiniError, Result, ResultContext, TileId},
-    external_dem::read_external_dem,
     files::{check_not_an_artifact, remove_artifacts},
     formats::las::PointReader,
+    lidar::dem_with_buffer::{
+        fill_dem_with_buffer, write_dem_with_buffer, DEM_WITH_BUFFER_FILE_NAME,
+    },
+    lidar::external_dem::read_external_dem,
     raster::grid::{Compression, Grid, Sample},
     raster::mosaic::paste_with_buffer,
     tile::EXTENT_FILE_NAME,
@@ -1322,7 +1326,7 @@ mod tests {
                 Some(VegetationLayers::Height)
             );
             assert!(output.join("extent.txt").exists());
-            let dem_with_buffer = crate::dem::read_dem_with_buffer(&tile);
+            let dem_with_buffer = crate::lidar::dem_with_buffer::read_dem_with_buffer(&tile);
             assert_eq!(dem_with_buffer.is_ok(), write_filled_dem);
             if let Ok(dem_with_buffer) = dem_with_buffer {
                 // The tile's ground, which the fill extends around it.
@@ -1350,7 +1354,9 @@ mod tests {
                 Some(VegetationLayers::LidarClass)
             );
             assert_eq!(
-                output.join(crate::dem::DEM_WITH_BUFFER_FILE_NAME).exists(),
+                output
+                    .join(crate::lidar::dem_with_buffer::DEM_WITH_BUFFER_FILE_NAME)
+                    .exists(),
                 write_filled_dem
             );
         }

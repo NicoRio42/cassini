@@ -4,9 +4,9 @@ use super::{Args, Commands, OcadArgs, VegetationArgs};
 use crate::{
     batch::batch,
     config::{default_config, get_config, Config},
-    dem::create_dem_with_buffer,
     error::{CassiniError, Result, ResultContext},
     files::check_not_an_artifact,
+    lidar::dem_with_buffer::create_dem_with_buffer,
     lidar::{generate_dem_and_vegetation_density_tiff_images_from_laz_file, VegetationLayers},
     net::overpass::download_osm_file,
     ocad_export::{check_template, write_ocd_file},
