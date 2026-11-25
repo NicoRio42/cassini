@@ -7,15 +7,15 @@ use crate::{
         read_tile_id, read_vegetation_layers, run_dem_pass, VegetationByHeightPass,
         VegetationLayers, VEGETATION_LAYERS_FILE_NAME,
     },
-    merge::merge_maps,
     net::overpass::download_osm_file,
     ocad::export::{
         get_batch_georeferencing, prepare_tile_for_merge, write_merged_ocd_file,
         MERGED_OCD_FILE_NAME,
     },
     ocad::ocd::{Georeferencing, OcdTemplate},
+    pipeline::merge::merge_maps,
+    pipeline::render::{remove_render_step_files, render_tile_map, RenderOptions},
     raster::grid::GridExtent,
-    render::{remove_render_step_files, render_tile_map, RenderOptions},
     tile::{Tile, TileWithNeighbors},
 };
 use log::{info, warn};
@@ -680,8 +680,8 @@ mod tests {
             },
             VegetationLayers, VEGETATION_LAYERS_FILE_NAME,
         },
+        pipeline::render::RenderOptions,
         raster::grid::{Compression, Grid},
-        render::RenderOptions,
         tile::{Tile, TileWithNeighbors},
         vegetation::UndergrowthMode,
     };

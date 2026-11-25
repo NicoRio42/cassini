@@ -2,7 +2,6 @@
 
 use super::{Args, Commands, OcadArgs, VegetationArgs};
 use crate::{
-    batch::batch,
     config::{default_config, get_config, Config},
     error::{CassiniError, Result, ResultContext},
     files::check_not_an_artifact,
@@ -11,7 +10,8 @@ use crate::{
     net::overpass::download_osm_file,
     ocad::export::{check_template, write_ocd_file},
     ocad::ocd::OcdTemplate,
-    render::{render_tile_map, OcadOptions, RenderOptions, RENDER_STEP_FILES},
+    pipeline::batch::batch,
+    pipeline::render::{render_tile_map, OcadOptions, RenderOptions, RENDER_STEP_FILES},
     tile::{get_extent_from_lidar_dir_path, Tile},
     ui, update,
 };
