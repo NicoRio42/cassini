@@ -1,10 +1,14 @@
-use std::path::{Path, PathBuf};
+use log::info;
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use crate::{
     error::Result,
     geo::transform::RenderTransform,
     map::canvas::Canvas,
-    map::features::get_polygon_areas,
+    map::features::{get_polygon_areas, AreaSymbol, LineSymbol, MapFeature, PointSymbol},
     map::style::{
         _MAJOR_POWERLINE_INNER_WIDTH, _MAJOR_POWERLINE_OUTER_WIDTH, BUILDING_OUTLINE_WIDTH,
         CROSSABLE_WATERCOURSE_WIDTH, DOUBLE_TRACK_WIDE_ROAD_INNER_WIDTH,
@@ -18,6 +22,7 @@ use crate::{
         VECTOR_WHITE, WIDE_ROAD_INNER_WIDTH, WIDE_ROAD_OUTER_WIDTH, XL_WIDE_ROAD_INNER_WIDTH,
         XL_WIDE_ROAD_OUTER_WIDTH, XXL_WIDE_ROAD_INNER_WIDTH, XXL_WIDE_ROAD_OUTER_WIDTH,
     },
+    tile::Tile,
 };
 use shapefile::{
     record::{polygon::GenericPolygon, polyline::GenericPolyline},
@@ -566,4 +571,98 @@ impl MapRenderer {
 
         self.vegetation_img.save_as(&path)
     }
+}
+
+/// Draws `features` over the raster layers of the tile, to `full-map.png`.
+pub fn render_map_with_osm_vector_shapes(
+    tile: &Tile,
+    transform: &RenderTransform,
+    vegetation_path: &Path,
+    undergrowth_path: &Path,
+    contours_path: &Path,
+    cliffs_path: &Path,
+    features: &[MapFeature],
+) -> Result<()> {
+    let start = Instant::now();
+    let mut map_renderer = MapRenderer::new(
+        *transform,
+        vegetation_path,
+        undergrowth_path,
+        contours_path,
+        cliffs_path,
+    )?;
+
+    for feature in features {
+        map_renderer = match feature {
+            // Cliffs are rasterized into cliffs.png by the cliff renderer
+            MapFeature::Point(PointSymbol::LargeBoulder205, _) => map_renderer,
+            MapFeature::Line(symbol, line) => match symbol {
+                // Contours are rasterized into contours.png by the contour renderer
+                LineSymbol::Contour101 | LineSymbol::IndexContour102 | LineSymbol::FormLine103 => {
+                    map_renderer
+                }
+                LineSymbol::UncrossableBodyOfWaterBankLine301_4 => {
+                    map_renderer.uncrossable_body_of_water_bank_line_301_4(line)
+                }
+                LineSymbol::CrossableWatercourse304 => map_renderer.crossable_watercourse_304(line),
+                LineSymbol::MinorSeasonalWaterChannel306 => {
+                    map_renderer.minor_seasonal_water_channel_306(line)
+                }
+                LineSymbol::DoubleTrackWideRoad502 { tunnel: false } => {
+                    map_renderer.double_track_wide_road_502(line)
+                }
+                LineSymbol::DoubleTrackWideRoad502 { tunnel: true } => {
+                    map_renderer.tunnel_double_track_wide_road_502(line)
+                }
+                LineSymbol::XxlWideRoad502 { tunnel: false } => {
+                    map_renderer.xxl_wide_road_502(line)
+                }
+                LineSymbol::XxlWideRoad502 { tunnel: true } => {
+                    map_renderer.tunnel_xxl_wide_road_502(line)
+                }
+                LineSymbol::XlWideRoad502 { tunnel: false } => map_renderer.xl_wide_road_502(line),
+                LineSymbol::XlWideRoad502 { tunnel: true } => {
+                    map_renderer.tunnel_xl_wide_road_502(line)
+                }
+                LineSymbol::WideRoad502 { tunnel: false } => map_renderer.wide_road_502(line),
+                LineSymbol::WideRoad502 { tunnel: true } => map_renderer.tunnel_wide_road_502(line),
+                LineSymbol::Road503 { tunnel: false } => map_renderer.road_503(line),
+                LineSymbol::Road503 { tunnel: true } => map_renderer.tunnel_road_503(line),
+                LineSymbol::Footpath505 { tunnel: false } => map_renderer.footpath_505(line),
+                LineSymbol::Footpath505 { tunnel: true } => map_renderer.tunnel_footpath_505(line),
+                LineSymbol::Railway509 => map_renderer.railway_509(line),
+                LineSymbol::PowerLineCablewayOrSkilift510 => {
+                    map_renderer.power_line_cableway_or_skilift_510(line)
+                }
+                LineSymbol::Cliff202 => map_renderer,
+            },
+            MapFeature::Area(symbol, polygon) => match symbol {
+                AreaSymbol::UncrossableBodyOfWater301 => {
+                    map_renderer.uncrossable_body_of_water_301(polygon)
+                }
+                AreaSymbol::UncrossableBodyOfWaterArea301_1 => {
+                    map_renderer.uncrossable_body_of_water_area_301_1(polygon)
+                }
+                AreaSymbol::Marsh308 => map_renderer.marsh_308(polygon),
+                AreaSymbol::AreaThatShallNotBeEntered520 => {
+                    map_renderer.area_that_shall_not_be_entered_520(polygon)
+                }
+                AreaSymbol::Building521 => map_renderer.building_521(polygon),
+                // Vegetation is rasterized into vegetation.png by the vegetation renderer
+                AreaSymbol::RoughOpenLand403
+                | AreaSymbol::VegetationSlowRunning406
+                | AreaSymbol::VegetationWalk408
+                | AreaSymbol::VegetationWalkGoodVisibility409
+                | AreaSymbol::VegetationFight410 => map_renderer,
+                AreaSymbol::GiganticBoulderOrRockPillar206 => map_renderer,
+            },
+        };
+    }
+
+    map_renderer.save_as(tile.render_dir_path.join("full-map.png"))?;
+    let duration = start.elapsed();
+
+    info!("Tile {}. Vectors rendered in {:.1?}", tile, duration);
+
+    Ok(())
 }

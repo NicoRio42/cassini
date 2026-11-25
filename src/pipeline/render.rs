@@ -6,13 +6,11 @@ use crate::error::{CassiniError, Result, ResultContext, TileId};
 use crate::files::{remove_artifacts, remove_shapefile_artifacts};
 use crate::geo::transform::RenderTransform;
 use crate::map::features::MapFeature;
+use crate::map::renderer::render_map_with_osm_vector_shapes;
 use crate::ocad::export::{SPILLED_OBJECTS_FILE_NAME, TILE_OCD_FILE_NAME};
 use crate::ocad::ocd::OcdTemplate;
 use crate::raster::grid::Grid;
-use crate::vectors::{
-    get_map_features_from_osm_file, get_map_features_from_osm_shapefiles,
-    render_map_with_osm_vector_shapes,
-};
+use crate::vectors::{get_map_features_from_osm_file, get_map_features_from_osm_shapefiles};
 use crate::vegetation::areas::get_vegetation_features;
 use crate::{
     cliffs::features::get_cliff_features,
