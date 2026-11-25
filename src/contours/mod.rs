@@ -1,9 +1,12 @@
+pub(crate) mod formlines;
+pub(crate) mod shapefile;
+pub(crate) mod smooth;
 use crate::{
+    contours::formlines::pullautin_cull_formlines_render_contours,
+    contours::smooth::{get_elevation_matrix_from_dem, pullautin_smooth_contours},
     error::Result,
     geo::transform::RenderTransform,
     map::features::MapFeature,
-    pullautin_contours_render::pullautin_cull_formlines_render_contours,
-    pullautin_smooth_contours::{get_elevation_matrix_from_dem, pullautin_smooth_contours},
     raster::marching_squares::ContourLine,
     tile::Tile,
 };

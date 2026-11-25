@@ -7,10 +7,10 @@ use std::fs::{create_dir_all, File};
 use std::time::Instant;
 
 use crate::constants::{BUFFER, PURPLE};
-use crate::contour_shapefile::{contour_table, ContourRecord};
+use crate::contours::shapefile::{contour_table, ContourRecord};
+use crate::contours::smooth::SmoothedContour;
 use crate::geo::transform::RenderTransform;
 use crate::map::features::{LineSymbol, MapFeature};
-use crate::pullautin_smooth_contours::SmoothedContour;
 use crate::{
     constants::{BROWN, TRANSPARENT},
     error::{Result, ResultContext},

@@ -6,7 +6,7 @@ use std::fs::create_dir_all;
 use std::time::Instant;
 
 use crate::constants::BUFFER;
-use crate::contour_shapefile::{contour_table, ContourRecord};
+use crate::contours::shapefile::{contour_table, ContourRecord};
 use crate::error::{Result, ResultContext};
 use crate::raster::grid::Grid;
 use crate::raster::marching_squares::ContourLine;

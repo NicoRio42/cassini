@@ -1,6 +1,6 @@
 use crate::{
     constants::DEM_BLOCK_SIZE,
-    contour_shapefile::write_contour_shapefile,
+    contours::shapefile::write_contour_shapefile,
     error::{CassiniError, Result, ResultContext, TileId},
     raster::fill_nodata::{fill_nodata, DEFAULT_MAX_SEARCH_DISTANCE},
     raster::grid::{Compression, Grid, GridExtent},
