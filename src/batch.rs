@@ -4,7 +4,6 @@ use crate::{
     download::download_osm_file,
     error::{CassiniError, Result, ResultContext, Stage, TileId},
     files::{is_input_file, remove_if_exists, GEOTIFF_EXTENSIONS, LAZ_EXTENSIONS},
-    grid::GridExtent,
     lidar::{
         read_tile_id, read_vegetation_layers, run_dem_pass, VegetationByHeightPass,
         VegetationLayers, VEGETATION_LAYERS_FILE_NAME,
@@ -15,6 +14,7 @@ use crate::{
         MERGED_OCD_FILE_NAME,
     },
     ocd::{Georeferencing, OcdTemplate},
+    raster::grid::GridExtent,
     render::{remove_render_step_files, render_tile_map, RenderOptions},
     tile::{Tile, TileWithNeighbors},
 };
@@ -673,7 +673,6 @@ mod tests {
         dem::{read_dem_with_buffer, DEM_WITH_BUFFER_FILE_NAME},
         error::{CassiniError, TileId},
         geo::transform::RenderTransform,
-        grid::{Compression, Grid},
         lidar::{
             test_tiles::{
                 counts_in, vegetation_counts, write_tile, write_tile_at, CELLS, MIN_X, MIN_Y,
@@ -681,6 +680,7 @@ mod tests {
             },
             VegetationLayers, VEGETATION_LAYERS_FILE_NAME,
         },
+        raster::grid::{Compression, Grid},
         render::RenderOptions,
         tile::{Tile, TileWithNeighbors},
         vegetation::UndergrowthMode,

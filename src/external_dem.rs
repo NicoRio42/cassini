@@ -22,7 +22,7 @@ use std::path::Path;
 use crate::{
     constants::DEM_BLOCK_SIZE,
     error::{CassiniError, Result, TileId},
-    grid::Grid,
+    raster::grid::Grid,
 };
 
 /// The nodata value given to a DEM without one.
@@ -162,7 +162,7 @@ impl Uncovered {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grid::Compression;
+    use crate::raster::grid::Compression;
 
     const TILE: TileId = TileId {
         min_x: 907_000,

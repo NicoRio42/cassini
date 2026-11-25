@@ -23,7 +23,7 @@ use std::{
     ops::Range,
 };
 
-use crate::grid::Grid;
+use crate::raster::grid::Grid;
 
 /// A contour line, in projected coordinates.
 #[derive(Debug)]

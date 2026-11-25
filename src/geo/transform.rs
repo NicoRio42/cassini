@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use crate::{config::Config, geo::world_file::WorldFile, grid::GridExtent, tile::Tile};
+use crate::{config::Config, geo::world_file::WorldFile, raster::grid::GridExtent, tile::Tile};
 
 /// The ground distance, in metres, of one inch on the map at 1:10 000.
 const METRES_PER_MAP_INCH: f64 = 254.0;
@@ -195,7 +195,7 @@ impl RenderTransform {
 #[cfg(test)]
 mod tests {
     use super::{PixelGrid, PixelRect, RenderTransform};
-    use crate::grid::GridExtent;
+    use crate::raster::grid::GridExtent;
 
     const DPI_RESOLUTIONS: [f32; 4] = [72.0, 300.0, 600.0, 1200.0];
 

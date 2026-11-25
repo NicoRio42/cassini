@@ -8,8 +8,8 @@ use std::time::Instant;
 use crate::constants::BUFFER;
 use crate::contour_shapefile::{contour_table, ContourRecord};
 use crate::error::{Result, ResultContext};
-use crate::grid::Grid;
-use crate::marching_squares::ContourLine;
+use crate::raster::grid::Grid;
+use crate::raster::marching_squares::ContourLine;
 use crate::tile::Tile;
 
 /// The x and y coordinates of the vertices of a smoothed contour, and its

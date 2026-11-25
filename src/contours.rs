@@ -2,9 +2,9 @@ use crate::{
     error::Result,
     geo::transform::RenderTransform,
     map_features::MapFeature,
-    marching_squares::ContourLine,
     pullautin_contours_render::pullautin_cull_formlines_render_contours,
     pullautin_smooth_contours::{get_elevation_matrix_from_dem, pullautin_smooth_contours},
+    raster::marching_squares::ContourLine,
     tile::Tile,
 };
 

@@ -10,7 +10,7 @@
 //! >
 //! > SPDX-License-Identifier: MIT
 
-use crate::grid::Grid;
+use crate::raster::grid::Grid;
 
 /// The search distance of `gdal_fillnodata`, in cells.
 pub const DEFAULT_MAX_SEARCH_DISTANCE: f64 = 100.0;

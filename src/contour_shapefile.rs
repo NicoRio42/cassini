@@ -9,7 +9,7 @@ use shapefile::{
     Point, Polyline,
 };
 
-use crate::{error::Result, marching_squares::ContourLine};
+use crate::{error::Result, raster::marching_squares::ContourLine};
 
 /// The fields of a contour shapefile: `ID` and `elev`, as `gdal_contour -a
 /// elev` defines them.

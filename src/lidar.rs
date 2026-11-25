@@ -32,14 +32,14 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::{
-    buffer::paste_with_buffer,
     constants::{DEM_BLOCK_SIZE, VEGETATION_BLOCK_SIZE},
     dem::{fill_dem_with_buffer, write_dem_with_buffer, DEM_WITH_BUFFER_FILE_NAME},
     error::{CassiniError, Result, ResultContext, TileId},
     external_dem::read_external_dem,
     files::{check_not_an_artifact, remove_artifacts},
-    grid::{Compression, Grid, Sample},
     point_reader::PointReader,
+    raster::grid::{Compression, Grid, Sample},
+    raster::mosaic::paste_with_buffer,
     tile::EXTENT_FILE_NAME,
 };
 
@@ -883,7 +883,7 @@ fn voxel_index(coordinate: f64, origin: f64) -> i32 {
 /// LiDAR tiles for tests.
 #[cfg(test)]
 pub mod test_tiles {
-    use crate::{grid::Grid, point_reader::test_files::write_points};
+    use crate::{point_reader::test_files::write_points, raster::grid::Grid};
     use las::{point::Classification, Point};
     use std::path::Path;
 

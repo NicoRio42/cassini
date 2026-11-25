@@ -1,7 +1,7 @@
 use crate::{
     constants::BUFFER,
     error::{CassiniError, Result, ResultContext, TileId},
-    grid::{Compression, Grid, GridExtent, Sample},
+    raster::grid::{Compression, Grid, GridExtent, Sample},
     tile::Tile,
 };
 use log::warn;

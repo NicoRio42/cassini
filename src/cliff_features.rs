@@ -27,8 +27,8 @@ use crate::{
     constants::{BUFFER, CLIFF_THICKNESS_1, CLIFF_THICKNESS_2, DEM_BLOCK_SIZE},
     dem::DEM_WITH_BUFFER_FILE_NAME,
     error::{CassiniError, Result},
-    grid::Grid,
     map_features::{AreaSymbol, Extent, LineSymbol, MapFeature, PointSymbol},
+    raster::grid::Grid,
     tile::Tile,
     vectorization::{simplify_line, simplify_ring, FeatureSink, PinnedLines, Tracer, SLIVER_AREA},
 };

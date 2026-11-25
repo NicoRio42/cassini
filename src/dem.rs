@@ -1,11 +1,11 @@
 use crate::{
-    buffer::{buffered_extent, mosaic_with_buffer},
     constants::DEM_BLOCK_SIZE,
     contour_shapefile::write_contour_shapefile,
     error::{CassiniError, Result, ResultContext, TileId},
-    fill_nodata::{fill_nodata, DEFAULT_MAX_SEARCH_DISTANCE},
-    grid::{Compression, Grid, GridExtent},
-    marching_squares::{contour_lines, ContourLine},
+    raster::fill_nodata::{fill_nodata, DEFAULT_MAX_SEARCH_DISTANCE},
+    raster::grid::{Compression, Grid, GridExtent},
+    raster::marching_squares::{contour_lines, ContourLine},
+    raster::mosaic::{buffered_extent, mosaic_with_buffer},
     tile::Tile,
 };
 use log::info;

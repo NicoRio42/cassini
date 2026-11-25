@@ -7,12 +7,11 @@
 pub mod cli;
 pub mod error;
 pub mod geo;
-pub mod grid;
 pub mod osm_import;
+pub mod raster;
 pub mod shapefile_output;
 
 pub(crate) mod batch;
-pub(crate) mod buffer;
 pub(crate) mod canvas;
 pub(crate) mod cliff_features;
 pub(crate) mod cliffs;
@@ -25,11 +24,9 @@ pub(crate) mod dem;
 pub(crate) mod download;
 pub(crate) mod external_dem;
 pub(crate) mod files;
-pub(crate) mod fill_nodata;
 pub(crate) mod lidar;
 pub(crate) mod map_features;
 pub(crate) mod map_renderer;
-pub(crate) mod marching_squares;
 pub(crate) mod merge;
 pub(crate) mod ocad_export;
 pub(crate) mod ocad_merge;
