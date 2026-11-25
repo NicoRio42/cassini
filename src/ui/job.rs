@@ -26,13 +26,13 @@ use std::{
 
 use super::ign::IgnTile;
 use crate::{
+    cli::DEFAULT_OCAD_SIMPLIFY_TOLERANCE,
     download::{
         is_transient_status, retry_delay_from_response, DEFAULT_RETRY_DELAY, USER_AGENT_VALUE,
     },
     error::{CassiniError, Result, ResultContext},
     lidar::VegetationLayers,
     vegetation::UndergrowthMode,
-    DEFAULT_OCAD_SIMPLIFY_TOLERANCE,
 };
 
 /// The default of `batch --threads`.

@@ -1,75 +1,42 @@
-mod batch;
-mod buffer;
-mod canvas;
-mod cliff_features;
-mod cliffs;
-mod coastlines;
-mod config;
-mod constants;
-mod contour_shapefile;
-mod contours;
-mod dem;
-mod download;
-mod external_dem;
-mod files;
-mod fill_nodata;
-mod helpers;
-mod lidar;
-mod map_features;
-mod map_renderer;
-mod marching_squares;
-mod merge;
-mod ocad_export;
-mod ocad_merge;
-mod ocd;
-mod point_reader;
-mod pullautin_contours_render;
-mod pullautin_smooth_contours;
-mod render;
-mod render_transform;
-mod tile;
-mod ui;
-mod update;
-mod vectorization;
-mod vectors;
-mod vegetation;
-mod vegetation_areas;
-mod world_file;
+//! The command line: its arguments, the dispatch of its commands, and the
+//! steps of the single tile commands.
 
-use batch::batch;
-use cassini::{error, grid, projection};
-use clap::{CommandFactory, Parser, Subcommand};
-use config::{default_config, get_config, Config};
-use dem::create_dem_with_buffer;
-use download::download_osm_file;
-use error::{CassiniError, Result, ResultContext};
-use files::check_not_an_artifact;
-use lidar::{generate_dem_and_vegetation_density_tiff_images_from_laz_file, VegetationLayers};
+use crate::{
+    batch::batch,
+    config::{default_config, get_config, Config},
+    dem::create_dem_with_buffer,
+    download::download_osm_file,
+    error::{CassiniError, Result, ResultContext},
+    files::check_not_an_artifact,
+    lidar::{generate_dem_and_vegetation_density_tiff_images_from_laz_file, VegetationLayers},
+    ocad_export::{check_template, write_ocd_file},
+    ocd::OcdTemplate,
+    render::{render_tile_map, OcadOptions, RenderOptions, RENDER_STEP_FILES},
+    tile::{get_extent_from_lidar_dir_path, Tile},
+    ui, update,
+    vegetation::UndergrowthMode,
+};
+use clap::{Parser, Subcommand};
 use log::info;
-use ocad_export::{check_template, write_ocd_file};
-use ocd::OcdTemplate;
-use render::{render_tile_map, OcadOptions, RenderOptions, RENDER_STEP_FILES};
 use std::{
     fs::create_dir_all,
     num::NonZeroUsize,
     path::{Path, PathBuf},
-    process::ExitCode,
     sync::Arc,
     time::Instant,
 };
-use tile::{get_extent_from_lidar_dir_path, Tile};
-use vegetation::UndergrowthMode;
 
 // Update the docs when modifying
 #[derive(Parser, Debug)]
 #[command(
     version,
     about = "A software that generates highly accurate topographic maps from LiDAR data. See documentation: https://cassini-map.com.",
-    long_about = "Cassini is a software that generates highly accurate topographic maps from LiDAR data and shapefile vector data in record times."
+    long_about = "Cassini is a software that generates highly accurate topographic maps from LiDAR data and shapefile vector data in record times.",
+    arg_required_else_help = true
 )]
-struct Args {
+pub struct Args {
     #[command(subcommand)]
-    command: Option<Commands>,
+    command: Commands,
 }
 
 #[derive(Subcommand, Debug)]
@@ -319,7 +286,7 @@ struct OcadArgs {
     ocad_simplify: f64,
 }
 
-const DEFAULT_OCAD_SIMPLIFY_TOLERANCE: f64 = 0.5; // Update the docs when modifying
+pub(crate) const DEFAULT_OCAD_SIMPLIFY_TOLERANCE: f64 = 0.5; // Update the docs when modifying
 
 fn parse_simplify_tolerance(value: &str) -> std::result::Result<f64, String> {
     match value.parse::<f64>() {
@@ -486,211 +453,184 @@ fn batch_process_tiles(
     )
 }
 
-fn run() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
-        .format(|buf, record| {
-            use std::io::Write;
-            let ts = buf.timestamp_seconds();
-            let level_style = buf.default_level_style(record.level());
-
-            writeln!(
-                buf,
-                "[{} {:?} {level_style}{}{level_style:#}] {}",
-                ts,
-                std::thread::current().id(),
-                record.level(),
-                record.args()
-            )
-        })
-        .init();
-
-    let args = Args::parse();
-
-    if std::env::args().len() == 1 {
-        Args::command()
-            .print_help()
-            .context("could not print command help")?;
-        return Ok(());
-    }
-
+/// Runs the command of `args`.
+pub fn run(args: Args) -> Result<()> {
     update::remove_previous_executable();
 
     let mut update_check = match args.command {
-        Some(Commands::Upgrade) | None => None,
-        Some(_) => update::start_update_check(),
+        Commands::Upgrade => None,
+        _ => update::start_update_check(),
     };
 
-    if let Some(command) = args.command {
-        match command {
-            Commands::Config => {
-                default_config()?;
-            }
+    match args.command {
+        Commands::Config => {
+            default_config()?;
+        }
 
-            Commands::Ui { port, no_open } => {
-                if let Some(check) = update_check.take() {
-                    check.print_notice_when_done();
-                }
-                ui::run_ui(port, !no_open)?;
+        Commands::Ui { port, no_open } => {
+            if let Some(check) = update_check.take() {
+                check.print_notice_when_done();
             }
+            ui::run_ui(port, !no_open)?;
+        }
 
-            Commands::Upgrade => {
-                update::upgrade()?;
-            }
+        Commands::Upgrade => {
+            update::upgrade()?;
+        }
 
-            Commands::Process {
-                file_path,
-                dem,
-                vegetation: VegetationArgs { vegetation_layers },
-                output_dir: maybe_output_dir,
+        Commands::Process {
+            file_path,
+            dem,
+            vegetation: VegetationArgs { vegetation_layers },
+            output_dir: maybe_output_dir,
+            skip_vector,
+            skip_520,
+            shapefiles,
+            undergrowth,
+            ocad,
+        } => {
+            info!("Tile processing");
+            let start = Instant::now();
+
+            let options = RenderOptions {
                 skip_vector,
                 skip_520,
-                shapefiles,
-                undergrowth,
-                ocad,
-            } => {
-                info!("Tile processing");
-                let start = Instant::now();
+                undergrowth_mode: undergrowth,
+                shapefiles_dir: shapefiles.map(PathBuf::from),
+                ocad: load_ocad_options(&ocad)?,
+            };
 
-                let options = RenderOptions {
-                    skip_vector,
-                    skip_520,
-                    undergrowth_mode: undergrowth,
-                    shapefiles_dir: shapefiles.map(PathBuf::from),
-                    ocad: load_ocad_options(&ocad)?,
-                };
+            let output_dir = maybe_output_dir.unwrap_or("tile".to_owned());
+            let laz_path = Path::new(&file_path).to_path_buf();
+            let dir_path = Path::new(&output_dir).to_path_buf();
+            process_single_tile(
+                &laz_path,
+                dem.as_deref(),
+                vegetation_layers,
+                &dir_path,
+                options,
+            )?;
 
-                let output_dir = maybe_output_dir.unwrap_or("tile".to_owned());
-                let laz_path = Path::new(&file_path).to_path_buf();
-                let dir_path = Path::new(&output_dir).to_path_buf();
-                process_single_tile(
-                    &laz_path,
-                    dem.as_deref(),
-                    vegetation_layers,
-                    &dir_path,
-                    options,
-                )?;
+            let duration = start.elapsed();
+            info!("Tile generated in {:.1?}", duration);
+        }
 
-                let duration = start.elapsed();
-                info!("Tile generated in {:.1?}", duration);
-            }
+        Commands::Lidar {
+            file_path,
+            dem,
+            vegetation: VegetationArgs { vegetation_layers },
+            output_dir: maybe_output_dir,
+            config,
+        } => {
+            info!("LiDAR processing");
+            let start = Instant::now();
 
-            Commands::Lidar {
-                file_path,
-                dem,
-                vegetation: VegetationArgs { vegetation_layers },
-                output_dir: maybe_output_dir,
-                config,
-            } => {
-                info!("LiDAR processing");
-                let start = Instant::now();
+            let output_dir = maybe_output_dir.unwrap_or("lidar".to_owned());
+            let laz_path = Path::new(&file_path).to_path_buf();
+            let dir_path = Path::new(&output_dir).to_path_buf();
+            process_single_tile_lidar_step(
+                &laz_path,
+                dem.as_deref(),
+                vegetation_layers,
+                &dir_path,
+                config.as_deref(),
+            )?;
 
-                let output_dir = maybe_output_dir.unwrap_or("lidar".to_owned());
-                let laz_path = Path::new(&file_path).to_path_buf();
-                let dir_path = Path::new(&output_dir).to_path_buf();
-                process_single_tile_lidar_step(
-                    &laz_path,
-                    dem.as_deref(),
-                    vegetation_layers,
-                    &dir_path,
-                    config.as_deref(),
-                )?;
+            let duration = start.elapsed();
+            info!("LiDAR file processed in {:.1?}", duration);
+        }
 
-                let duration = start.elapsed();
-                info!("LiDAR file processed in {:.1?}", duration);
-            }
+        Commands::Render {
+            input_dir,
+            config,
+            output_dir: maybe_output_dir,
+            neighbors,
+            skip_vector,
+            skip_520,
+            shapefiles,
+            undergrowth,
+            ocad,
+        } => {
+            info!("Map rendering");
+            let start = Instant::now();
 
-            Commands::Render {
-                input_dir,
-                config,
-                output_dir: maybe_output_dir,
-                neighbors,
+            let options = RenderOptions {
                 skip_vector,
                 skip_520,
-                shapefiles,
-                undergrowth,
-                ocad,
-            } => {
-                info!("Map rendering");
-                let start = Instant::now();
+                undergrowth_mode: undergrowth,
+                shapefiles_dir: shapefiles.map(PathBuf::from),
+                ocad: load_ocad_options(&ocad)?,
+            };
 
-                let options = RenderOptions {
-                    skip_vector,
-                    skip_520,
-                    undergrowth_mode: undergrowth,
-                    shapefiles_dir: shapefiles.map(PathBuf::from),
-                    ocad: load_ocad_options(&ocad)?,
-                };
+            let output_dir = maybe_output_dir.unwrap_or("tile".to_owned());
+            let input_dir_path = Path::new(&input_dir).to_path_buf();
+            let output_dir_path = Path::new(&output_dir).to_path_buf();
 
-                let output_dir = maybe_output_dir.unwrap_or("tile".to_owned());
-                let input_dir_path = Path::new(&input_dir).to_path_buf();
-                let output_dir_path = Path::new(&output_dir).to_path_buf();
+            let mut neighbor_tiles: Vec<PathBuf> = vec![];
 
-                let mut neighbor_tiles: Vec<PathBuf> = vec![];
+            for neighbor in neighbors {
+                let neighbor_path = Path::new(&neighbor).to_path_buf();
 
-                for neighbor in neighbors {
-                    let neighbor_path = Path::new(&neighbor).to_path_buf();
-
-                    if !neighbor_path.exists() {
-                        return Err(CassiniError::InvalidInput {
-                            message: format!("neighbor directory `{neighbor}` does not exist"),
-                        });
-                    }
-
-                    neighbor_tiles.push(neighbor_path);
+                if !neighbor_path.exists() {
+                    return Err(CassiniError::InvalidInput {
+                        message: format!("neighbor directory `{neighbor}` does not exist"),
+                    });
                 }
 
-                process_single_tile_render_step(
-                    &input_dir_path,
-                    &output_dir_path,
-                    neighbor_tiles,
-                    options,
-                    config.as_deref(),
-                )?;
-
-                let duration = start.elapsed();
-                info!("Map rendered in {:.1?}", duration);
+                neighbor_tiles.push(neighbor_path);
             }
 
-            Commands::Batch {
-                input_dir: maybe_input_dir,
-                config,
-                output_dir: maybe_output_dir,
-                threads: maybe_threads,
+            process_single_tile_render_step(
+                &input_dir_path,
+                &output_dir_path,
+                neighbor_tiles,
+                options,
+                config.as_deref(),
+            )?;
+
+            let duration = start.elapsed();
+            info!("Map rendered in {:.1?}", duration);
+        }
+
+        Commands::Batch {
+            input_dir: maybe_input_dir,
+            config,
+            output_dir: maybe_output_dir,
+            threads: maybe_threads,
+            skip_lidar,
+            vegetation: VegetationArgs { vegetation_layers },
+            skip_vector,
+            skip_520,
+            undergrowth,
+            ocad,
+        } => {
+            info!("Batch processing");
+            let start = Instant::now();
+
+            let options = RenderOptions {
+                skip_vector,
+                skip_520,
+                undergrowth_mode: undergrowth,
+                shapefiles_dir: None,
+                ocad: load_ocad_options(&ocad)?,
+            };
+
+            let input_dir = maybe_input_dir.unwrap_or("in".to_owned());
+            let output_dir = maybe_output_dir.unwrap_or("out".to_owned());
+            let threads = maybe_threads.map(NonZeroUsize::get).unwrap_or(3);
+
+            batch_process_tiles(
+                &input_dir,
+                &output_dir,
+                threads,
                 skip_lidar,
-                vegetation: VegetationArgs { vegetation_layers },
-                skip_vector,
-                skip_520,
-                undergrowth,
-                ocad,
-            } => {
-                info!("Batch processing");
-                let start = Instant::now();
+                vegetation_layers,
+                options,
+                config.as_deref(),
+            )?;
 
-                let options = RenderOptions {
-                    skip_vector,
-                    skip_520,
-                    undergrowth_mode: undergrowth,
-                    shapefiles_dir: None,
-                    ocad: load_ocad_options(&ocad)?,
-                };
-
-                let input_dir = maybe_input_dir.unwrap_or("in".to_owned());
-                let output_dir = maybe_output_dir.unwrap_or("out".to_owned());
-                let threads = maybe_threads.map(NonZeroUsize::get).unwrap_or(3);
-
-                batch_process_tiles(
-                    &input_dir,
-                    &output_dir,
-                    threads,
-                    skip_lidar,
-                    vegetation_layers,
-                    options,
-                    config.as_deref(),
-                )?;
-
-                let duration = start.elapsed();
-                info!("Tiles generated in {:.1?}", duration);
-            }
+            let duration = start.elapsed();
+            info!("Tiles generated in {:.1?}", duration);
         }
     }
 
@@ -699,38 +639,6 @@ fn run() -> Result<()> {
     }
 
     Ok(())
-}
-
-fn report_error(error: &CassiniError) {
-    eprintln!("error: {error}");
-
-    if let CassiniError::Batch { failures, .. } = error {
-        for (index, failure) in failures.iter().enumerate() {
-            eprintln!("  {}. {failure}", index + 1);
-            let mut source = std::error::Error::source(failure);
-            while let Some(cause) = source {
-                eprintln!("     caused by: {cause}");
-                source = cause.source();
-            }
-        }
-        return;
-    }
-
-    let mut source = std::error::Error::source(error);
-    while let Some(cause) = source {
-        eprintln!("  caused by: {cause}");
-        source = cause.source();
-    }
-}
-
-fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            report_error(&error);
-            ExitCode::FAILURE
-        }
-    }
 }
 
 #[cfg(test)]
@@ -743,12 +651,21 @@ mod tests {
         let args = Args::try_parse_from(["cassini", command, "input", option, "custom.json"])
             .expect("command should accept a config path");
 
-        match args.command.unwrap() {
+        match args.command {
             Commands::Lidar { config, .. }
             | Commands::Render { config, .. }
             | Commands::Batch { config, .. } => config,
             _ => panic!("unexpected command"),
         }
+    }
+
+    #[test]
+    fn prints_the_help_without_arguments() {
+        let error = Args::try_parse_from(["cassini"]).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+        );
     }
 
     #[test]
@@ -771,7 +688,7 @@ mod tests {
             let args = ["cassini", command, "input"]
                 .into_iter()
                 .chain(options.iter().copied());
-            match Args::try_parse_from(args).unwrap().command.unwrap() {
+            match Args::try_parse_from(args).unwrap().command {
                 Commands::Lidar { dem, .. } | Commands::Process { dem, .. } => dem,
                 _ => panic!("unexpected command"),
             }
@@ -790,7 +707,7 @@ mod tests {
             let args = ["cassini", command, "input"]
                 .into_iter()
                 .chain(options.iter().copied());
-            match Args::try_parse_from(args).unwrap().command.unwrap() {
+            match Args::try_parse_from(args).unwrap().command {
                 Commands::Lidar { vegetation, .. }
                 | Commands::Process { vegetation, .. }
                 | Commands::Batch { vegetation, .. } => vegetation.vegetation_layers,
@@ -875,7 +792,7 @@ mod tests {
     fn parsed_ocad_simplify(options: &[&str]) -> Result<f64, clap::Error> {
         let args = Args::try_parse_from(["cassini", "render", "input"].iter().chain(options))?;
 
-        match args.command.unwrap() {
+        match args.command {
             Commands::Render { ocad, .. } => Ok(ocad.ocad_simplify),
             _ => panic!("unexpected command"),
         }
