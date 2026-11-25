@@ -13,8 +13,8 @@ use crate::vectors::{
 };
 use crate::vegetation_areas::get_vegetation_features;
 use crate::{
-    cliff_features::get_cliff_features,
-    cliffs::render_cliffs,
+    cliffs::features::get_cliff_features,
+    cliffs::raster::render_cliffs,
     lidar::dem_with_buffer::{create_contours_and_slopes, read_dem_with_buffer},
     tile::Tile,
     vegetation::{render_vegetation, UndergrowthMode},
