@@ -6,9 +6,9 @@
 
 pub mod cli;
 pub mod error;
+pub mod geo;
 pub mod grid;
 pub mod osm_import;
-pub mod projection;
 pub mod shapefile_output;
 
 pub(crate) mod batch;
@@ -26,7 +26,6 @@ pub(crate) mod download;
 pub(crate) mod external_dem;
 pub(crate) mod files;
 pub(crate) mod fill_nodata;
-pub(crate) mod helpers;
 pub(crate) mod lidar;
 pub(crate) mod map_features;
 pub(crate) mod map_renderer;
@@ -39,7 +38,6 @@ pub(crate) mod point_reader;
 pub(crate) mod pullautin_contours_render;
 pub(crate) mod pullautin_smooth_contours;
 pub(crate) mod render;
-pub(crate) mod render_transform;
 pub(crate) mod tile;
 pub(crate) mod ui;
 pub(crate) mod update;
@@ -47,4 +45,3 @@ pub(crate) mod vectorization;
 pub(crate) mod vectors;
 pub(crate) mod vegetation;
 pub(crate) mod vegetation_areas;
-pub(crate) mod world_file;

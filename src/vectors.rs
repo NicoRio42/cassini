@@ -3,10 +3,10 @@ use crate::{
     coastlines::get_polygon_with_holes_from_coastlines,
     constants::{BUFFER, COASTLINE_EDGE_BUFFER},
     error::{Result, ResultContext},
-    helpers::does_polyline_intersect_tile,
+    geo::geometry::does_polyline_intersect_tile,
+    geo::transform::RenderTransform,
     map_features::{AreaSymbol, Extent, LineSymbol, MapFeature, PointSymbol},
     map_renderer::MapRenderer,
-    render_transform::RenderTransform,
     tile::Tile,
 };
 use log::info;
@@ -493,8 +493,8 @@ fn parse_other_tags(raw_other_tags: &str) -> HashMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geo::projection::wgs84_to_lambert93;
     use crate::osm_import::convert_osm_file_to_shapefiles;
-    use crate::projection::wgs84_to_lambert93;
     use std::{collections::HashMap, fs};
 
     /// A square of nodes 1–4, a smaller one of nodes 5–8 inside it, and ways

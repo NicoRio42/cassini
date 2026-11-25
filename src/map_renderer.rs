@@ -16,8 +16,8 @@ use crate::{
         XL_WIDE_ROAD_OUTER_WIDTH, XXL_WIDE_ROAD_INNER_WIDTH, XXL_WIDE_ROAD_OUTER_WIDTH,
     },
     error::Result,
+    geo::transform::RenderTransform,
     map_features::get_polygon_areas,
-    render_transform::RenderTransform,
 };
 use shapefile::{
     record::{polygon::GenericPolygon, polyline::GenericPolyline},

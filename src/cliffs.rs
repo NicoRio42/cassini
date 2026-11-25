@@ -7,8 +7,8 @@ use crate::{
     config::Config,
     constants::{BLACK, CLIFF_THICKNESS_1, CLIFF_THICKNESS_2, TRANSPARENT},
     error::{Result, ResultContext},
+    geo::transform::RenderTransform,
     grid::Grid,
-    render_transform::RenderTransform,
     tile::Tile,
 };
 

@@ -35,7 +35,7 @@ use shapefile::{Point, Polygon, PolygonRing, Polyline};
 
 use crate::{
     error::{CassiniError, Result, ResultContext},
-    projection::wgs84_to_lambert93,
+    geo::projection::wgs84_to_lambert93,
 };
 
 /// An OSM tag: key and value.

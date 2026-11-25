@@ -5,8 +5,8 @@ use crate::{
         BUFFER, GREEN_1, GREEN_2, GREEN_3, TRANSPARENT, VEGETATION_BLOCK_SIZE, WHITE, YELLOW,
     },
     error::{CassiniError, Result, ResultContext},
+    geo::transform::RenderTransform,
     grid::{Grid, GridExtent},
-    render_transform::RenderTransform,
     tile::Tile,
 };
 use image::{imageops, RgbaImage};

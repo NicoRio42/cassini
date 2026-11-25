@@ -27,7 +27,7 @@ use crate::{
     config::Config,
     error::{CassiniError, Result, ResultContext},
     files::{is_input_file, LAZ_EXTENSIONS},
-    projection::lambert93_to_wgs84,
+    geo::projection::lambert93_to_wgs84,
 };
 use ign::{tiles_in_geometry, Geometry, IgnTile};
 use job::{BatchOptions, Job, JobInput};

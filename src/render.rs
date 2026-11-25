@@ -2,11 +2,11 @@ use crate::config::Config;
 use crate::contours::generate_contours_with_pullautin_algorithme;
 use crate::error::{CassiniError, Result, ResultContext, TileId};
 use crate::files::{remove_artifacts, remove_shapefile_artifacts};
+use crate::geo::transform::RenderTransform;
 use crate::grid::Grid;
 use crate::map_features::MapFeature;
 use crate::ocad_export::{SPILLED_OBJECTS_FILE_NAME, TILE_OCD_FILE_NAME};
 use crate::ocd::OcdTemplate;
-use crate::render_transform::RenderTransform;
 use crate::vectors::{
     get_map_features_from_osm_file, get_map_features_from_osm_shapefiles,
     render_map_with_osm_vector_shapes,

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     download::USER_AGENT_VALUE,
     error::{CassiniError, Result, ResultContext},
-    projection::{lambert93_to_wgs84, wgs84_to_lambert93},
+    geo::projection::{lambert93_to_wgs84, wgs84_to_lambert93},
 };
 use reqwest::{header::USER_AGENT, Url};
 

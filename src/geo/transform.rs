@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use crate::{config::Config, grid::GridExtent, tile::Tile, world_file::WorldFile};
+use crate::{config::Config, geo::world_file::WorldFile, grid::GridExtent, tile::Tile};
 
 /// The ground distance, in metres, of one inch on the map at 1:10 000.
 const METRES_PER_MAP_INCH: f64 = 254.0;

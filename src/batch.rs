@@ -672,6 +672,7 @@ mod tests {
         constants::{WHITE, YELLOW},
         dem::{read_dem_with_buffer, DEM_WITH_BUFFER_FILE_NAME},
         error::{CassiniError, TileId},
+        geo::transform::RenderTransform,
         grid::{Compression, Grid},
         lidar::{
             test_tiles::{
@@ -681,7 +682,6 @@ mod tests {
             VegetationLayers, VEGETATION_LAYERS_FILE_NAME,
         },
         render::RenderOptions,
-        render_transform::RenderTransform,
         tile::{Tile, TileWithNeighbors},
         vegetation::UndergrowthMode,
     };

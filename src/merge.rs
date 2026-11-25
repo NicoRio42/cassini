@@ -6,7 +6,7 @@ use crate::{
     config::Config,
     constants::MAX_MERGED_PIXEL_WIDTH_AND_HEIGHT,
     error::{CassiniError, Result, ResultContext},
-    render_transform::{PixelGrid, PixelRect, RenderTransform},
+    geo::transform::{PixelGrid, PixelRect, RenderTransform},
     tile::TileWithNeighbors,
 };
 
@@ -152,7 +152,7 @@ mod tests {
     use crate::{
         config::Config,
         error::CassiniError,
-        render_transform::{PixelGrid, RenderTransform},
+        geo::transform::{PixelGrid, RenderTransform},
         tile::{Tile, TileWithNeighbors},
     };
     use image::{Rgba, RgbaImage};

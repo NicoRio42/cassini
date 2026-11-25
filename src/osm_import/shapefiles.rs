@@ -349,8 +349,8 @@ pub(super) fn write_multipolygons(path: &Path, areas: &[AreaFeature]) -> Result<
 mod tests {
     use super::*;
     use crate::{
+        geo::projection::wgs84_to_lambert93,
         osm_import::{convert_osm_file_to_shapefiles, test_support::tags},
-        projection::wgs84_to_lambert93,
     };
     use shapefile::{dbase::Record, Polygon, PolygonRing, Polyline};
 

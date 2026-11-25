@@ -8,9 +8,9 @@ use std::time::Instant;
 
 use crate::constants::{BUFFER, PURPLE};
 use crate::contour_shapefile::{contour_table, ContourRecord};
+use crate::geo::transform::RenderTransform;
 use crate::map_features::{LineSymbol, MapFeature};
 use crate::pullautin_smooth_contours::SmoothedContour;
-use crate::render_transform::RenderTransform;
 use crate::{
     constants::{BROWN, TRANSPARENT},
     error::{Result, ResultContext},
@@ -757,7 +757,7 @@ fn get_point_elevation_from_dem_bilinear_interpolation(
 #[cfg(test)]
 mod tests {
     use super::{find_interior_point, point_in_polygon, pullautin_cull_formlines_render_contours};
-    use crate::{config::Config, constants::BUFFER, render_transform::RenderTransform, tile::Tile};
+    use crate::{config::Config, constants::BUFFER, geo::transform::RenderTransform, tile::Tile};
 
     #[test]
     fn draws_contours_at_the_scale_and_width_of_the_dpi_resolution() {
