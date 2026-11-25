@@ -2,8 +2,8 @@
 //! vegetation heights, the contours and the cliffs are computed.
 
 use crate::{
-    constants::DEM_BLOCK_SIZE,
     error::{CassiniError, Result, TileId},
+    map::style::DEM_BLOCK_SIZE,
     raster::fill_nodata::{fill_nodata, DEFAULT_MAX_SEARCH_DISTANCE},
     raster::grid::{Compression, Grid, GridExtent},
     raster::mosaic::{buffered_extent, mosaic_with_buffer},

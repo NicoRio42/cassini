@@ -1,6 +1,6 @@
 use crate::{
-    constants::BUFFER,
     error::{CassiniError, Result, ResultContext, TileId},
+    map::style::BUFFER,
     raster::grid::{Compression, Grid, GridExtent, Sample},
     tile::Tile,
 };

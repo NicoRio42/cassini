@@ -669,7 +669,6 @@ mod tests {
     };
     use crate::{
         config::Config,
-        constants::{WHITE, YELLOW},
         error::{CassiniError, TileId},
         geo::transform::RenderTransform,
         lidar::dem_with_buffer::{read_dem_with_buffer, DEM_WITH_BUFFER_FILE_NAME},
@@ -680,6 +679,7 @@ mod tests {
             },
             VegetationLayers, VEGETATION_LAYERS_FILE_NAME,
         },
+        map::style::{WHITE, YELLOW},
         pipeline::render::RenderOptions,
         raster::grid::{Compression, Grid},
         tile::{Tile, TileWithNeighbors},

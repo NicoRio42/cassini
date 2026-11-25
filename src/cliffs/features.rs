@@ -24,10 +24,10 @@
 
 use crate::{
     config::Config,
-    constants::{BUFFER, CLIFF_THICKNESS_1, CLIFF_THICKNESS_2, DEM_BLOCK_SIZE},
     error::{CassiniError, Result},
     lidar::dem_with_buffer::DEM_WITH_BUFFER_FILE_NAME,
     map::features::{AreaSymbol, Extent, LineSymbol, MapFeature, PointSymbol},
+    map::style::{BUFFER, CLIFF_THICKNESS_1, CLIFF_THICKNESS_2, DEM_BLOCK_SIZE},
     map::trace::{simplify_line, simplify_ring, FeatureSink, PinnedLines, Tracer, SLIVER_AREA},
     raster::grid::Grid,
     tile::Tile,

@@ -5,9 +5,9 @@ use std::time::Instant;
 
 use crate::{
     config::Config,
-    constants::{BLACK, CLIFF_THICKNESS_1, CLIFF_THICKNESS_2, TRANSPARENT},
     error::{Result, ResultContext},
     geo::transform::RenderTransform,
+    map::style::{BLACK, CLIFF_THICKNESS_1, CLIFF_THICKNESS_2, TRANSPARENT},
     raster::grid::Grid,
     tile::Tile,
 };

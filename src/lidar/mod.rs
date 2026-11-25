@@ -34,7 +34,6 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::{
-    constants::{DEM_BLOCK_SIZE, VEGETATION_BLOCK_SIZE},
     error::{CassiniError, Result, ResultContext, TileId},
     files::{check_not_an_artifact, remove_artifacts},
     formats::las::PointReader,
@@ -42,6 +41,7 @@ use crate::{
         fill_dem_with_buffer, write_dem_with_buffer, DEM_WITH_BUFFER_FILE_NAME,
     },
     lidar::external_dem::read_external_dem,
+    map::style::{DEM_BLOCK_SIZE, VEGETATION_BLOCK_SIZE},
     raster::grid::{Compression, Grid, Sample},
     raster::mosaic::paste_with_buffer,
     tile::EXTENT_FILE_NAME,
@@ -975,7 +975,7 @@ pub mod test_tiles {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::constants::BUFFER;
+    use crate::map::style::BUFFER;
     use las::Vector;
 
     fn bounds(min: [f64; 3], max: [f64; 3]) -> Bounds {

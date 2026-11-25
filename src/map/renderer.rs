@@ -1,7 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    constants::{
+    error::Result,
+    geo::transform::RenderTransform,
+    map::canvas::Canvas,
+    map::features::get_polygon_areas,
+    map::style::{
         _MAJOR_POWERLINE_INNER_WIDTH, _MAJOR_POWERLINE_OUTER_WIDTH, BUILDING_OUTLINE_WIDTH,
         CROSSABLE_WATERCOURSE_WIDTH, DOUBLE_TRACK_WIDE_ROAD_INNER_WIDTH,
         DOUBLE_TRACK_WIDE_ROAD_OUTER_WIDTH, FOOTPATH_DASH_INTERVAL_LENGTH, FOOTPATH_DASH_LENGTH,
@@ -14,10 +18,6 @@ use crate::{
         VECTOR_WHITE, WIDE_ROAD_INNER_WIDTH, WIDE_ROAD_OUTER_WIDTH, XL_WIDE_ROAD_INNER_WIDTH,
         XL_WIDE_ROAD_OUTER_WIDTH, XXL_WIDE_ROAD_INNER_WIDTH, XXL_WIDE_ROAD_OUTER_WIDTH,
     },
-    error::Result,
-    geo::transform::RenderTransform,
-    map::canvas::Canvas,
-    map::features::get_polygon_areas,
 };
 use shapefile::{
     record::{polygon::GenericPolygon, polyline::GenericPolyline},

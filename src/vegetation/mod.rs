@@ -2,11 +2,11 @@ pub(crate) mod areas;
 
 use crate::{
     config::Config,
-    constants::{
-        BUFFER, GREEN_1, GREEN_2, GREEN_3, TRANSPARENT, VEGETATION_BLOCK_SIZE, WHITE, YELLOW,
-    },
     error::{CassiniError, Result, ResultContext},
     geo::transform::RenderTransform,
+    map::style::{
+        BUFFER, GREEN_1, GREEN_2, GREEN_3, TRANSPARENT, VEGETATION_BLOCK_SIZE, WHITE, YELLOW,
+    },
     raster::grid::{Grid, GridExtent},
     raster::mosaic::create_tif_with_buffer,
     tile::Tile,

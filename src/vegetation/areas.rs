@@ -11,9 +11,9 @@
 
 use crate::{
     config::Config,
-    constants::{BUFFER, VEGETATION_BLOCK_SIZE},
     error::Result,
     map::features::{AreaSymbol, Extent, MapFeature},
+    map::style::{BUFFER, VEGETATION_BLOCK_SIZE},
     map::trace::{FeatureSink, Shapes, Tracer, NUDGE, SLIVER_AREA},
     tile::Tile,
     vegetation::{

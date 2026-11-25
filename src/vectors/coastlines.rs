@@ -1,8 +1,8 @@
 use crate::{
-    constants::COASTLINE_EDGE_BUFFER,
     error::{CassiniError, Result},
     geo::geometry::{does_polyline_intersect_tile, does_segment_intersect_tile},
     map::features::is_point_in_ring,
+    map::style::COASTLINE_EDGE_BUFFER,
 };
 use shapefile::{
     record::{polygon::GenericPolygon, polyline::GenericPolyline},

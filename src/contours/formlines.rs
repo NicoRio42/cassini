@@ -6,14 +6,14 @@ use shapefile::{Point, Polyline, Writer};
 use std::fs::{create_dir_all, File};
 use std::time::Instant;
 
-use crate::constants::{BUFFER, PURPLE};
 use crate::contours::shapefile::{contour_table, ContourRecord};
 use crate::contours::smooth::SmoothedContour;
 use crate::geo::transform::RenderTransform;
 use crate::map::features::{LineSymbol, MapFeature};
+use crate::map::style::{BUFFER, PURPLE};
 use crate::{
-    constants::{BROWN, TRANSPARENT},
     error::{Result, ResultContext},
+    map::style::{BROWN, TRANSPARENT},
     tile::Tile,
 };
 
@@ -757,7 +757,7 @@ fn get_point_elevation_from_dem_bilinear_interpolation(
 #[cfg(test)]
 mod tests {
     use super::{find_interior_point, point_in_polygon, pullautin_cull_formlines_render_contours};
-    use crate::{config::Config, constants::BUFFER, geo::transform::RenderTransform, tile::Tile};
+    use crate::{config::Config, geo::transform::RenderTransform, map::style::BUFFER, tile::Tile};
 
     #[test]
     fn draws_contours_at_the_scale_and_width_of_the_dpi_resolution() {
