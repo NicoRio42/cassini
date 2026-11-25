@@ -1,7 +1,6 @@
 use crate::{
     config::Config,
     dem::{check_dem_with_buffer, create_dem_with_buffer},
-    download::download_osm_file,
     error::{CassiniError, Result, ResultContext, Stage, TileId},
     files::{is_input_file, remove_if_exists, GEOTIFF_EXTENSIONS, LAZ_EXTENSIONS},
     lidar::{
@@ -9,6 +8,7 @@ use crate::{
         VegetationLayers, VEGETATION_LAYERS_FILE_NAME,
     },
     merge::merge_maps,
+    net::overpass::download_osm_file,
     ocad_export::{
         get_batch_georeferencing, prepare_tile_for_merge, write_merged_ocd_file,
         MERGED_OCD_FILE_NAME,

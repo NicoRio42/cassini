@@ -5,9 +5,9 @@ use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    download::USER_AGENT_VALUE,
     error::{CassiniError, Result, ResultContext},
     geo::projection::{lambert93_to_wgs84, wgs84_to_lambert93},
+    net::overpass::USER_AGENT_VALUE,
 };
 use reqwest::{header::USER_AGENT, Url};
 

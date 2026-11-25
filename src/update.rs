@@ -22,8 +22,8 @@ use std::{
 };
 
 use crate::{
-    download::USER_AGENT_VALUE,
     error::{CassiniError, Result, ResultContext},
+    net::overpass::USER_AGENT_VALUE,
 };
 
 const REPOSITORY: &str = "NicoRio42/cassini";
