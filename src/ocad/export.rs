@@ -5,8 +5,8 @@ use crate::{
         clip_line_part, clip_ring, get_polygon_areas, AreaSymbol, Extent, LineSymbol, MapFeature,
         PointSymbol,
     },
-    ocad_merge::{merge_tile_objects, take_interior_objects, Bounds, TileObjects},
-    ocd::{
+    ocad::merge::{merge_tile_objects, take_interior_objects, Bounds, TileObjects},
+    ocad::ocd::{
         format_symbol_number, read_object_record, write_object_record, Georeferencing, ObjectKind,
         OcdObject, OcdPoint, OcdTemplate, FLAG_HOLE,
     },
@@ -475,7 +475,7 @@ fn convert_points(points: &[Point], georeferencing: &Georeferencing) -> Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ocad_merge::merge_tile_objects;
+    use crate::ocad::merge::merge_tile_objects;
     use shapefile::{Polygon, PolygonRing, Polyline};
 
     const EXTENT: Extent = Extent {
@@ -797,7 +797,7 @@ mod tests {
         });
         std::fs::remove_dir_all(&output_dir).unwrap();
 
-        let mut point_counts: Vec<usize> = crate::ocd::tests::read_objects(&bytes)
+        let mut point_counts: Vec<usize> = crate::ocad::ocd::tests::read_objects(&bytes)
             .iter()
             .map(|written| written.object.points.len())
             .collect();

@@ -4,8 +4,8 @@ use crate::error::{CassiniError, Result, ResultContext, TileId};
 use crate::files::{remove_artifacts, remove_shapefile_artifacts};
 use crate::geo::transform::RenderTransform;
 use crate::map::features::MapFeature;
-use crate::ocad_export::{SPILLED_OBJECTS_FILE_NAME, TILE_OCD_FILE_NAME};
-use crate::ocd::OcdTemplate;
+use crate::ocad::export::{SPILLED_OBJECTS_FILE_NAME, TILE_OCD_FILE_NAME};
+use crate::ocad::ocd::OcdTemplate;
 use crate::raster::grid::Grid;
 use crate::vectors::{
     get_map_features_from_osm_file, get_map_features_from_osm_shapefiles,

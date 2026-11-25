@@ -17,7 +17,7 @@ use std::{
 };
 
 /// OpenOrienteering Mapper's ISOM 2017-2 1:10 000 symbol set saved as OCD 12.
-const DEFAULT_TEMPLATE: &[u8] = include_bytes!("../assets/ocad/isom-2017-2-10000.ocd");
+const DEFAULT_TEMPLATE: &[u8] = include_bytes!("../../assets/ocad/isom-2017-2-10000.ocd");
 const DEFAULT_TEMPLATE_NAME: &str = "<built-in ISOM 2017-2 template>";
 
 const VENDOR_MARK: u16 = 0x0cad;

@@ -9,11 +9,11 @@ use crate::{
     },
     merge::merge_maps,
     net::overpass::download_osm_file,
-    ocad_export::{
+    ocad::export::{
         get_batch_georeferencing, prepare_tile_for_merge, write_merged_ocd_file,
         MERGED_OCD_FILE_NAME,
     },
-    ocd::{Georeferencing, OcdTemplate},
+    ocad::ocd::{Georeferencing, OcdTemplate},
     raster::grid::GridExtent,
     render::{remove_render_step_files, render_tile_map, RenderOptions},
     tile::{Tile, TileWithNeighbors},

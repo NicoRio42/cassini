@@ -8,7 +8,7 @@
 //! area of the group, so areas of the same symbol that overlap one another
 //! within a tile are unioned too when one of them reaches a seam.
 
-use crate::ocd::{ObjectKind, OcdObject, OcdPoint, FLAG_HOLE};
+use crate::ocad::ocd::{ObjectKind, OcdObject, OcdPoint, FLAG_HOLE};
 use i_overlay::{
     core::{
         fill_rule::FillRule,
