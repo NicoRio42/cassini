@@ -12,7 +12,6 @@ pub mod raster;
 
 pub(crate) mod batch;
 pub(crate) mod cliffs;
-pub(crate) mod coastlines;
 pub(crate) mod config;
 pub(crate) mod constants;
 pub(crate) mod contours;

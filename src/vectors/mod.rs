@@ -1,6 +1,7 @@
+pub(crate) mod coastlines;
+
 use crate::formats::osm::{read_osm_file, Tag};
 use crate::{
-    coastlines::get_polygon_with_holes_from_coastlines,
     constants::{BUFFER, COASTLINE_EDGE_BUFFER},
     error::{Result, ResultContext},
     geo::geometry::does_polyline_intersect_tile,
@@ -8,6 +9,7 @@ use crate::{
     map::features::{AreaSymbol, Extent, LineSymbol, MapFeature, PointSymbol},
     map::renderer::MapRenderer,
     tile::Tile,
+    vectors::coastlines::get_polygon_with_holes_from_coastlines,
 };
 use log::info;
 use shapefile::{
