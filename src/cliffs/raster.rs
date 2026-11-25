@@ -59,7 +59,7 @@ pub fn render_cliffs(
         );
     }
 
-    let cliffs_path = tile.render_dir_path.join("cliffs.png");
+    let cliffs_path = tile.artifacts().cliffs_png();
 
     cliffs_layer_canvas
         .save(&cliffs_path)

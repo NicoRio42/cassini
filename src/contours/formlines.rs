@@ -14,7 +14,7 @@ use crate::{constants::BUFFER, map::style::PURPLE};
 use crate::{
     error::{Result, ResultContext},
     map::style::{BROWN, TRANSPARENT},
-    tile::Tile,
+    tile::{ShapefileArtifact, Tile},
 };
 
 // The index loops are kept as in Karttapullautin, to compare with its code.
@@ -158,13 +158,13 @@ pub fn pullautin_cull_formlines_render_contours(
     }
 
     let mut id: i32 = 0;
-    let formlines_dir = tile.render_dir_path.join("formlines");
+    let formlines_dir = tile.artifacts().shapefile_dir(ShapefileArtifact::Formlines);
     create_dir_all(&formlines_dir).context(format!(
         "could not create formline directory `{}`",
         formlines_dir.display()
     ))?;
 
-    let formlines_path = formlines_dir.join("formlines.shp");
+    let formlines_path = tile.artifacts().shapefile(ShapefileArtifact::Formlines);
     let mut writer = Writer::from_path(&formlines_path, contour_table()).context(format!(
         "could not create formline shapefile `{}`",
         formlines_path.display()
@@ -463,7 +463,7 @@ pub fn pullautin_cull_formlines_render_contours(
     }
 
     // TODO: img.save takes 8 seconds, maybe mutualize with other images saving
-    img.save(tile.render_dir_path.join("contours.png"))
+    img.save(tile.artifacts().contours_png())
         .context("could not save rendered contours")?;
 
     let duration = start.elapsed();

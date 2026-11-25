@@ -59,8 +59,9 @@ pub fn remove_artifacts(dir_path: &Path, names: &[&str]) -> Result<()> {
 /// Removes the shapefiles at the relative paths `paths` in `dir_path`,
 /// without extension, then their directories if nothing else is left in
 /// them.
-pub fn remove_shapefile_artifacts(dir_path: &Path, paths: &[&str]) -> Result<()> {
+pub fn remove_shapefile_artifacts(dir_path: &Path, paths: &[impl AsRef<str>]) -> Result<()> {
     for path in paths {
+        let path = path.as_ref();
         let files: Vec<String> = SHAPEFILE_EXTENSIONS
             .iter()
             .map(|extension| format!("{path}.{extension}"))

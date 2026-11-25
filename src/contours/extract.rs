@@ -8,7 +8,7 @@ use crate::{
         grid::{Compression, Grid},
         marching_squares::{contour_lines, ContourLine},
     },
-    tile::Tile,
+    tile::{ShapefileArtifact, Tile},
 };
 use log::info;
 use std::{fs::create_dir_all, time::Instant};
@@ -34,13 +34,14 @@ pub fn create_raw_contours(tile: &Tile, dem_with_buffer: &Grid<f32>) -> Result<V
 
     let start = Instant::now();
 
-    let contours_raw_dir = tile.render_dir_path.join("contours-raw");
+    let artifacts = tile.artifacts();
+    let contours_raw_dir = artifacts.shapefile_dir(ShapefileArtifact::RawContours);
     create_dir_all(&contours_raw_dir).context(format!(
         "could not create contour directory `{}`",
         contours_raw_dir.display()
     ))?;
-    let contours_raw_path = contours_raw_dir.join("contours-raw.shp");
-    let dem_2m_with_buffer_path = tile.render_dir_path.join("dem_2m_with_buffer.tif");
+    let contours_raw_path = artifacts.shapefile(ShapefileArtifact::RawContours);
+    let dem_2m_with_buffer_path = artifacts.dem_2m_with_buffer();
 
     let dem_2m_with_buffer = downsample_average(dem_with_buffer, CONTOUR_DEM_FACTOR);
     dem_2m_with_buffer.write_geotiff(&dem_2m_with_buffer_path, Compression::None)?;

@@ -162,6 +162,12 @@ pub fn read_osm_file(osm_path: &Path) -> Result<OsmLayers> {
     Ok(layers::build_layers(&data))
 }
 
+/// The shapefile of the line layer, as `ogr2ogr` names it, which
+/// `--shapefiles` reads.
+pub const LINES_SHAPEFILE: &str = "lines.shp";
+/// The shapefile of the multipolygon layer, as `ogr2ogr` names it.
+pub const MULTIPOLYGONS_SHAPEFILE: &str = "multipolygons.shp";
+
 /// Writes the `lines.shp` and `multipolygons.shp` layers of the OSM XML
 /// file `osm_path` to `output_dir`, in Lambert-93.
 pub fn convert_osm_file_to_shapefiles(osm_path: &Path, output_dir: &Path) -> Result<()> {
@@ -170,8 +176,11 @@ pub fn convert_osm_file_to_shapefiles(osm_path: &Path, output_dir: &Path) -> Res
         "could not create shapefile directory `{}`",
         output_dir.display()
     ))?;
-    shapefiles::write_lines(&output_dir.join("lines.shp"), &layers.lines)?;
-    shapefiles::write_multipolygons(&output_dir.join("multipolygons.shp"), &layers.multipolygons)
+    shapefiles::write_lines(&output_dir.join(LINES_SHAPEFILE), &layers.lines)?;
+    shapefiles::write_multipolygons(
+        &output_dir.join(MULTIPOLYGONS_SHAPEFILE),
+        &layers.multipolygons,
+    )
 }
 
 #[cfg(test)]

@@ -1,3 +1,5 @@
+//! The merged map of a batch.
+
 use log::{info, warn};
 use std::{path::Path, time::Instant};
 
@@ -11,9 +13,13 @@ use crate::{
 
 pub const MAX_MERGED_PIXEL_WIDTH_AND_HEIGHT: i64 = 15_000;
 
+/// The start of the names of the merged maps and of their world files, in
+/// the output directory of the batch.
+pub const MERGED_MAP_PREFIX: &str = "merged-map";
+
 pub fn merge_maps(
-    output_dir: &str,
-    tiles_with_neighbors: Vec<TileWithNeighbors>,
+    output_dir: &Path,
+    tiles_with_neighbors: &[TileWithNeighbors],
     config: &Config,
 ) -> Result<()> {
     info!("Merging maps");
@@ -31,7 +37,7 @@ pub fn merge_maps(
     let mut max_x = first_tile.max_x;
     let mut max_y = first_tile.max_y;
 
-    for tile in tiles_with_neighbors.clone() {
+    for tile in tiles_with_neighbors {
         if tile.tile.min_x < min_x {
             min_x = tile.tile.min_x;
         }
@@ -87,13 +93,13 @@ pub fn merge_maps(
 
             let mut chunk_canvas = Canvas::new(chunk_w as i32, chunk_h as i32)?;
 
-            for twn in &tiles_with_neighbors {
+            for twn in tiles_with_neighbors {
                 let tile_rect = RenderTransform::for_tile(&twn.tile, config).pixel_rect();
                 if !tile_rect.intersects(&chunk_rect) {
                     continue;
                 }
 
-                let map_path = twn.tile.render_dir_path.join("full-map.png");
+                let map_path = twn.tile.artifacts().full_map_png();
                 let mut map = Canvas::load_from(&map_path)?;
                 // Another size would leave gaps or overlaps between the tiles.
                 if (i64::from(map.width()), i64::from(map.height()))
@@ -119,18 +125,21 @@ pub fn merge_maps(
             }
 
             let (png_name, pgw_name) = if is_single_chunk {
-                ("merged-map.png".to_string(), "merged-map.pgw".to_string())
+                (
+                    format!("{MERGED_MAP_PREFIX}.png"),
+                    format!("{MERGED_MAP_PREFIX}.pgw"),
+                )
             } else {
                 (
-                    format!("merged-map-{}.png", chunk_index),
-                    format!("merged-map-{}.pgw", chunk_index),
+                    format!("{MERGED_MAP_PREFIX}-{chunk_index}.png"),
+                    format!("{MERGED_MAP_PREFIX}-{chunk_index}.pgw"),
                 )
             };
 
-            let png_path = Path::new(output_dir).join(&png_name);
+            let png_path = output_dir.join(&png_name);
             chunk_canvas.save_as(&png_path)?;
 
-            let world_file_path = Path::new(output_dir).join(&pgw_name);
+            let world_file_path = output_dir.join(&pgw_name);
             chunk
                 .write_world_file(&world_file_path)
                 .context(format!("could not create `{}`", world_file_path.display()))?;
@@ -195,7 +204,7 @@ mod tests {
             }
         }
 
-        merge_maps(dir.path().to_str().unwrap(), tiles.clone(), &config).unwrap();
+        merge_maps(dir.path(), &tiles, &config).unwrap();
 
         let merged = image::open(dir.path().join("merged-map.png"))
             .unwrap()
@@ -219,7 +228,7 @@ mod tests {
         RgbaImage::new(transform.width() - 1, transform.height())
             .save(&map_path)
             .unwrap();
-        let error = merge_maps(dir.path().to_str().unwrap(), tiles, &config).unwrap_err();
+        let error = merge_maps(dir.path(), &tiles, &config).unwrap_err();
         assert!(
             matches!(&error, CassiniError::InvalidArtifact { path, .. } if *path == map_path),
             "{error}"

@@ -1,3 +1,6 @@
+//! The vegetation layer: the vegetation densities classified into ISOM
+//! areas, drawn on the map and vectorized for OCAD.
+
 pub(crate) mod areas;
 
 use crate::{
@@ -8,7 +11,7 @@ use crate::{
     map::style::{GREEN_1, GREEN_2, GREEN_3, TRANSPARENT, WHITE, YELLOW},
     raster::grid::{Grid, GridExtent},
     raster::mosaic::create_tif_with_buffer,
-    tile::Tile,
+    tile::{Artifact, Tile},
 };
 use image::{imageops, RgbaImage};
 use imageproc::{
@@ -22,7 +25,7 @@ use std::{f32::consts::E, path::PathBuf, time::Instant};
 pub(crate) const MEDIUM_DENSITY_BLUR_RADIUS: usize = 2;
 pub(crate) const LOW_DENSITY_BLUR_RADIUS: usize = 4;
 
-#[derive(clap::ValueEnum, Clone, Debug)]
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UndergrowthMode {
     None,
     Merge,
@@ -223,15 +226,15 @@ pub fn render_vegetation(
     // The radius of the clearing of open land around high vegetation.
     let high_radius = (2.0 * VEGETATION_BLOCK_SIZE * pixels_per_metre).ceil() as i32;
 
-    let buffered = |name: &str| {
-        create_tif_with_buffer::<u8>(tile, neighbor_tiles, name, VEGETATION_BLOCK_SIZE)
+    let buffered = |artifact: Artifact| {
+        create_tif_with_buffer::<u8>(tile, neighbor_tiles, artifact, VEGETATION_BLOCK_SIZE)
     };
-    let high = buffered("high_vegetation")?;
+    let high = buffered(Artifact::HighVegetation)?;
     let rasters = VegetationRasters {
         extent: high.extent(),
         high: high.into(),
-        medium: buffered("medium_vegetation")?.into(),
-        low: buffered("low_vegetation")?.into(),
+        medium: buffered(Artifact::MediumVegetation)?.into(),
+        low: buffered(Artifact::LowVegetation)?.into(),
     };
 
     let (image_width, image_height) = (transform.width(), transform.height());
@@ -306,7 +309,7 @@ pub fn render_vegetation(
             imageops::overlay(&mut base_vegetation_img, &undergrowth_vegetation_img, 0, 0);
         }
         UndergrowthMode::Symbol409 => {
-            let undergrowth_output_path = tile.render_dir_path.join("undergrowth.png");
+            let undergrowth_output_path = tile.artifacts().undergrowth_png();
 
             undergrowth_vegetation_img
                 .save(&undergrowth_output_path)
@@ -319,7 +322,7 @@ pub fn render_vegetation(
     }
 
     imageops::overlay(&mut base_vegetation_img, &green_vegetation_img, 0, 0);
-    let vegetation_output_path = tile.render_dir_path.join("vegetation.png");
+    let vegetation_output_path = tile.artifacts().vegetation_png();
 
     base_vegetation_img
         .save(&vegetation_output_path)

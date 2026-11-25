@@ -2,29 +2,24 @@ use crate::{
     constants::BUFFER,
     error::{CassiniError, Result, ResultContext, TileId},
     raster::grid::{Compression, Grid, GridExtent, Sample},
-    tile::Tile,
+    tile::{Artifact, Tile},
 };
 use log::warn;
 use std::path::PathBuf;
 
-/// Writes and returns `<name>_with_buffer.tif` in the tile's render directory:
-/// the mosaic of [`mosaic_with_buffer`].
+/// Writes and returns the [`Artifact::with_buffer`] of `artifact` in the
+/// tile's render directory: the mosaic of [`mosaic_with_buffer`].
 pub fn create_tif_with_buffer<T: Sample>(
     tile: &Tile,
     neighbor_tiles: &[PathBuf],
-    tif_filename_without_extension: &str,
+    artifact: Artifact,
     resolution: f64,
 ) -> Result<Grid<T>> {
-    let raster_with_buffer = mosaic_with_buffer(
-        tile,
-        neighbor_tiles,
-        tif_filename_without_extension,
-        resolution,
-    )?;
-    let raster_with_buffer_path = tile.render_dir_path.join(format!(
-        "{}_with_buffer.tif",
-        tif_filename_without_extension
-    ));
+    let raster_with_buffer = mosaic_with_buffer(tile, neighbor_tiles, artifact, resolution)?;
+    let with_buffer = artifact
+        .with_buffer()
+        .expect("the raster has a buffered version");
+    let raster_with_buffer_path = tile.artifacts().path(with_buffer);
     raster_with_buffer
         .write_geotiff(&raster_with_buffer_path, Compression::None)
         .context(format!(
@@ -35,7 +30,7 @@ pub fn create_tif_with_buffer<T: Sample>(
     Ok(raster_with_buffer)
 }
 
-/// The `<name>.tif` rasters of the tile and its neighbors, mosaicked and
+/// The `artifact` rasters of the tile and its neighbors, mosaicked and
 /// cropped to the tile extended by `BUFFER` metres, at `resolution`, as `T`.
 ///
 /// This does what `gdalbuildvrt` then `gdal_translate -projwin … -tr … -ot …`
@@ -46,18 +41,12 @@ pub fn create_tif_with_buffer<T: Sample>(
 pub fn mosaic_with_buffer<T: Sample>(
     tile: &Tile,
     neighbor_tiles: &[PathBuf],
-    tif_filename_without_extension: &str,
+    artifact: Artifact,
     resolution: f64,
 ) -> Result<Grid<T>> {
-    mosaic(
-        tile,
-        neighbor_tiles,
-        tif_filename_without_extension,
-        resolution,
-    )
-    .context(format!(
-        "could not mosaic the `{}.tif` rasters for tile {}",
-        tif_filename_without_extension,
+    mosaic(tile, neighbor_tiles, artifact, resolution).context(format!(
+        "could not mosaic the `{}` rasters for tile {}",
+        artifact.file_name(),
         TileId::from(tile)
     ))
 }
@@ -65,12 +54,12 @@ pub fn mosaic_with_buffer<T: Sample>(
 fn mosaic<T: Sample>(
     tile: &Tile,
     neighbor_tiles: &[PathBuf],
-    tif_filename_without_extension: &str,
+    artifact: Artifact,
     resolution: f64,
 ) -> Result<Grid<T>> {
-    let tif_filename = format!("{}.tif", tif_filename_without_extension);
+    let tif_filename = artifact.file_name();
 
-    let tile_raster_path = tile.lidar_dir_path.join(&tif_filename);
+    let tile_raster_path = tile.artifacts().path(artifact);
     let tile_raster = Grid::<T>::read_geotiff(&tile_raster_path)?;
     let nodata = tile_raster
         .nodata
@@ -83,7 +72,7 @@ fn mosaic<T: Sample>(
     drop(tile_raster);
 
     for neighbor_tile in neighbor_tiles {
-        let neighbor_raster_path = neighbor_tile.join(&tif_filename);
+        let neighbor_raster_path = neighbor_tile.join(tif_filename);
         if !neighbor_raster_path.exists() {
             warn!(
                 "Tile {}. Neighbor raster `{}` does not exist, skipping it",
@@ -310,7 +299,8 @@ mod tests {
         };
 
         let mosaic =
-            create_tif_with_buffer::<f32>(&tile, &[west_dir, east_dir], "dem", 100.0).unwrap();
+            create_tif_with_buffer::<f32>(&tile, &[west_dir, east_dir], Artifact::Dem, 100.0)
+                .unwrap();
         let written = Grid::<f32>::read_geotiff(&tile_dir.join("dem_with_buffer.tif")).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
 

@@ -1,3 +1,6 @@
+//! The `batch` command: the LiDAR and render stages of every tile of a
+//! directory, then their merged maps.
+
 use crate::{
     config::Config,
     error::{CassiniError, Result, ResultContext, Stage, TileId},
@@ -5,27 +8,49 @@ use crate::{
     lidar::dem_with_buffer::{check_dem_with_buffer, create_dem_with_buffer},
     lidar::{
         read_tile_id, read_vegetation_layers, run_dem_pass, VegetationByHeightPass,
-        VegetationLayers, VEGETATION_LAYERS_FILE_NAME,
+        VegetationLayers,
     },
-    net::overpass::download_osm_file,
+    net::overpass::download_osm_file_if_missing,
     ocad::export::{
         get_batch_georeferencing, prepare_tile_for_merge, write_merged_ocd_file,
         MERGED_OCD_FILE_NAME,
     },
     ocad::ocd::{Georeferencing, OcdTemplate},
-    pipeline::merge::merge_maps,
-    pipeline::render::{remove_render_step_files, render_tile_map, RenderOptions},
+    pipeline::merge::{merge_maps, MERGED_MAP_PREFIX},
+    pipeline::options::RenderOptions,
+    pipeline::render::{remove_render_step_files, render_tile_map},
     raster::grid::GridExtent,
-    tile::{Tile, TileWithNeighbors},
+    tile::{Artifact, Tile, TileWithNeighbors},
 };
 use log::{info, warn};
 use std::{
     collections::{BTreeMap, HashMap},
     fs::read_dir,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::Arc,
     thread::{spawn, JoinHandle},
 };
+
+/// A directory of LiDAR files to process into maps, with `batch`.
+pub struct BatchRequest {
+    pub input_dir: PathBuf,
+    pub output_dir: PathBuf,
+    /// The tiles processed in parallel.
+    pub threads: NonZeroUsize,
+    pub lidar_stage: LidarStage,
+    pub options: RenderOptions,
+    pub config: Config,
+}
+
+/// Whether a batch runs its LiDAR stage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LidarStage {
+    /// Run it, sorting the vegetation points into these layers.
+    Run(VegetationLayers),
+    /// Reuse the LiDAR output of the previous run (`--skip-lidar`).
+    Reuse,
+}
 
 /// A worker thread processing a chunk of tiles, with the first tile of the
 /// chunk to report a panic.
@@ -39,39 +64,36 @@ struct MergedOcadExport {
     georeferencing: Georeferencing,
 }
 
-pub fn batch(
-    input_dir: &str,
-    output_dir: &str,
-    number_of_threads: usize,
-    skip_lidar: bool,
-    vegetation_layers: VegetationLayers,
-    options: RenderOptions,
-    config: Config,
-) -> Result<()> {
-    if number_of_threads == 0 {
-        return Err(CassiniError::InvalidInput {
-            message: "the number of batch threads must be greater than zero".to_owned(),
-        });
-    }
+pub fn batch(request: BatchRequest) -> Result<()> {
+    let BatchRequest {
+        input_dir,
+        output_dir,
+        threads,
+        lidar_stage,
+        options,
+        config,
+    } = request;
+    let (input_dir, output_dir) = (input_dir.as_path(), output_dir.as_path());
 
     // With `--skip-lidar`, the DEMs are the `dem.tif` files of the previous run.
-    let tiles = get_tiles_with_neighbors(input_dir, output_dir, !skip_lidar)?;
+    let tiles = get_tiles_with_neighbors(input_dir, output_dir, lidar_stage != LidarStage::Reuse)?;
     if tiles.is_empty() {
         return Err(CassiniError::InvalidInput {
-            message: format!("no LAZ files were found in `{input_dir}`"),
+            message: format!("no LAZ files were found in `{}`", input_dir.display()),
         });
     }
-    if skip_lidar {
+    if lidar_stage == LidarStage::Reuse {
         let ignored = geotiff_paths(input_dir)?.len();
         if ignored > 0 {
             warn!(
-                "Ignoring the {ignored} GeoTIFF files of `{input_dir}` with `--skip-lidar`: the \
-                 DEMs are those of the previous run"
+                "Ignoring the {ignored} GeoTIFF files of `{}` with `--skip-lidar`: the DEMs are \
+                 those of the previous run",
+                input_dir.display()
             );
         }
     }
 
-    let chunk_size = tiles.len().div_ceil(number_of_threads);
+    let chunk_size = tiles.len().div_ceil(threads.get());
 
     let ocad_export = options
         .ocad
@@ -83,7 +105,7 @@ pub fn batch(
             })
         })
         .transpose()?;
-    let merged_ocd_path = Path::new(output_dir).join(MERGED_OCD_FILE_NAME);
+    let merged_ocd_path = output_dir.join(MERGED_OCD_FILE_NAME);
     remove_if_exists(&merged_ocd_path).context(format!(
         "could not remove stale merged map `{}`",
         merged_ocd_path.display()
@@ -91,36 +113,24 @@ pub fn batch(
 
     // The LiDAR output that `--skip-lidar` reuses is checked before anything
     // is deleted.
-    let reused_layers = if skip_lidar {
-        Some(check_previous_lidar_stage(&tiles)?)
-    } else {
-        None
+    let reused_layers = match lidar_stage {
+        LidarStage::Reuse => Some(check_previous_lidar_stage(&tiles)?),
+        LidarStage::Run(_) => None,
     };
     cleanup_previous_run(&tiles, output_dir)?;
-    match reused_layers {
-        Some(layers) => info!(
+    if let Some(layers) = reused_layers {
+        info!(
             "Reusing the LiDAR output of the previous run, with the vegetation layers by {}",
             layers.name()
-        ),
-        None => run_lidar_stage(&tiles, chunk_size, vegetation_layers)?,
+        );
+    }
+    if let LidarStage::Run(layers) = lidar_stage {
+        run_lidar_stage(&tiles, chunk_size, layers)?;
     }
 
     if !options.skip_vector {
         for tile in tiles.iter() {
-            let osm_path = tile.tile.render_dir_path.join(format!(
-                "{:0>7}_{:0>7}.osm",
-                tile.tile.min_x, tile.tile.max_y
-            ));
-
-            if !osm_path.exists() {
-                download_osm_file(
-                    tile.tile.min_x,
-                    tile.tile.min_y,
-                    tile.tile.max_x,
-                    tile.tile.max_y,
-                    &tile.tile.render_dir_path,
-                )?;
-            }
+            download_osm_file_if_missing(&tile.tile)?;
         }
     }
 
@@ -133,8 +143,7 @@ pub fn batch(
         move |tile: TileWithNeighbors| {
             info!("Tile {}. Rendering map", tile.tile);
 
-            let features =
-                render_tile_map(tile.tile.clone(), tile.neighbors, &options, &render_config)?;
+            let features = render_tile_map(&tile.tile, &tile.neighbors, &options, &render_config)?;
 
             render_ocad_export
                 .as_ref()
@@ -148,7 +157,7 @@ pub fn batch(
 
     if let Some(export) = &ocad_export {
         write_merged_ocd_file(
-            Path::new(output_dir),
+            output_dir,
             &export.template,
             &export.georeferencing,
             tiles.iter().map(|tile| &tile.tile),
@@ -156,7 +165,7 @@ pub fn batch(
         )?;
     }
 
-    merge_maps(output_dir, tiles, &config)?;
+    merge_maps(output_dir, &tiles, &config)?;
 
     Ok(())
 }
@@ -225,7 +234,7 @@ const PREVIOUS_VERSION_FILES: [&str; 6] = [
 /// the merged maps. Also removes the files of the versions before 0.19.0:
 /// unlike the output directory of `process` and `lidar`, the tile
 /// directories only hold what `batch` writes.
-fn cleanup_previous_run(tiles: &[TileWithNeighbors], output_dir: &str) -> Result<()> {
+fn cleanup_previous_run(tiles: &[TileWithNeighbors], output_dir: &Path) -> Result<()> {
     for tile in tiles {
         let dir_path = &tile.tile.render_dir_path;
         remove_render_step_files(dir_path)?;
@@ -238,14 +247,19 @@ fn cleanup_previous_run(tiles: &[TileWithNeighbors], output_dir: &str) -> Result
         }
     }
 
-    let entries =
-        read_dir(output_dir).context(format!("could not read output directory `{output_dir}`"))?;
+    let entries = read_dir(output_dir).context(format!(
+        "could not read output directory `{}`",
+        output_dir.display()
+    ))?;
     for entry in entries {
-        let entry = entry.context(format!("could not read an entry in `{output_dir}`"))?;
+        let entry = entry.context(format!(
+            "could not read an entry in `{}`",
+            output_dir.display()
+        ))?;
         if entry
             .file_name()
             .to_string_lossy()
-            .starts_with("merged-map")
+            .starts_with(MERGED_MAP_PREFIX)
         {
             std::fs::remove_file(entry.path()).context(format!(
                 "could not remove stale merged map `{}`",
@@ -269,9 +283,9 @@ fn check_previous_lidar_stage(tiles: &[TileWithNeighbors]) -> Result<VegetationL
         match read_vegetation_layers(&tile.tile.lidar_dir_path) {
             Ok(Some(layers)) => tile_layers.push(layers),
             Ok(None) => problems.push(format!(
-                "`{}` has no `{VEGETATION_LAYERS_FILE_NAME}`, which the LiDAR stage writes since \
-                 Cassini 0.19.0",
-                tile.tile.lidar_dir_path.display()
+                "`{}` has no `{}`, which the LiDAR stage writes since Cassini 0.19.0",
+                tile.tile.lidar_dir_path.display(),
+                Artifact::VegetationLayers.file_name()
             )),
             Err(error) => problems.push(error.to_string()),
         }
@@ -411,19 +425,24 @@ fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
 /// The tiles of the LAZ files of `input_dir`, with their DEM files from
 /// `input_dir` if `use_dem_files` (see `find_dems`).
 pub fn get_tiles_with_neighbors(
-    input_dir: &str,
-    output_dir: &str,
+    input_dir: &Path,
+    output_dir: &Path,
     use_dem_files: bool,
 ) -> Result<Vec<TileWithNeighbors>> {
-    let paths =
-        read_dir(input_dir).context(format!("could not read input directory `{input_dir}`"))?;
+    let paths = read_dir(input_dir).context(format!(
+        "could not read input directory `{}`",
+        input_dir.display()
+    ))?;
     let mut tiles: Vec<TileWithNeighbors> = vec![];
     // Ordered, for the same merged map, OCAD file and logs on every run.
     let mut tiles_map = BTreeMap::<(i64, i64, i64, i64), PathBuf>::new();
 
     for dir_entry in paths {
         let path = dir_entry
-            .context(format!("could not read an entry in `{input_dir}`"))?
+            .context(format!(
+                "could not read an entry in `{}`",
+                input_dir.display()
+            ))?
             .path();
 
         if !is_input_file(&path, &LAZ_EXTENSIONS) {
@@ -463,8 +482,7 @@ pub fn get_tiles_with_neighbors(
         let width = max_x - min_x;
         let height = max_y - min_y;
 
-        let dir_path =
-            Path::new(output_dir).join(format!("{}_{}_{}_{}", min_x, min_y, max_x, max_y));
+        let dir_path = output_dir.join(format!("{}_{}_{}_{}", min_x, min_y, max_x, max_y));
 
         let tile = Tile {
             lidar_dir_path: dir_path.to_path_buf(),
@@ -558,13 +576,17 @@ pub fn get_tiles_with_neighbors(
 
 /// The GeoTIFF files (`.tif` or `.tiff`, in any case) of `input_dir`, sorted,
 /// without hidden files such as the `._*` files macOS writes on some drives.
-fn geotiff_paths(input_dir: &str) -> Result<Vec<PathBuf>> {
+fn geotiff_paths(input_dir: &Path) -> Result<Vec<PathBuf>> {
     let mut paths = vec![];
-    for dir_entry in
-        read_dir(input_dir).context(format!("could not read input directory `{input_dir}`"))?
-    {
+    for dir_entry in read_dir(input_dir).context(format!(
+        "could not read input directory `{}`",
+        input_dir.display()
+    ))? {
         let path = dir_entry
-            .context(format!("could not read an entry in `{input_dir}`"))?
+            .context(format!(
+                "could not read an entry in `{}`",
+                input_dir.display()
+            ))?
             .path();
         if is_input_file(&path, &GEOTIFF_EXTENSIONS) {
             paths.push(path);
@@ -583,7 +605,7 @@ fn geotiff_paths(input_dir: &str) -> Result<Vec<PathBuf>> {
 /// A GeoTIFF file that is not a DEM in Lambert-93, such as an orthophoto, is
 /// ignored with a warning, as is a DEM centred in no tile. Two DEMs centred
 /// in the same tile are an error.
-fn find_dems(input_dir: &str, tiles: &[TileId]) -> Result<HashMap<TileId, PathBuf>> {
+fn find_dems(input_dir: &Path, tiles: &[TileId]) -> Result<HashMap<TileId, PathBuf>> {
     let mut dems = HashMap::<TileId, PathBuf>::new();
     for dem_path in geotiff_paths(input_dir)? {
         let extent = match GridExtent::read_geotiff(&dem_path) {
@@ -622,7 +644,8 @@ fn find_dems(input_dir: &str, tiles: &[TileId]) -> Result<HashMap<TileId, PathBu
 
     if !dems.is_empty() {
         info!(
-            "Using the DEMs of `{input_dir}` for {} of the {} tiles",
+            "Using the DEMs of `{}` for {} of the {} tiles",
+            input_dir.display(),
             dems.len(),
             tiles.len()
         );
@@ -633,9 +656,9 @@ fn find_dems(input_dir: &str, tiles: &[TileId]) -> Result<HashMap<TileId, PathBu
         if !without_dem.is_empty() {
             without_dem.sort_by_key(|tile| (tile.min_x, tile.min_y));
             warn!(
-                "No DEM in `{input_dir}` for {} of the {} tiles, whose DEM is computed from the \
-                 ground points instead: {}. The contours may show seams between the two kinds \
-                 of DEM",
+                "No DEM in `{}` for {} of the {} tiles, whose DEM is computed from the ground \
+                 points instead: {}. The contours may show seams between the two kinds of DEM",
+                input_dir.display(),
                 without_dem.len(),
                 tiles.len(),
                 without_dem
@@ -651,7 +674,7 @@ fn find_dems(input_dir: &str, tiles: &[TileId]) -> Result<HashMap<TileId, PathBu
 
 fn get_neighbor_tile_from_hash_map(
     tiles_map: &BTreeMap<(i64, i64, i64, i64), PathBuf>,
-    output_dir: &str,
+    output_dir: &Path,
     min_x: i64,
     min_y: i64,
     max_x: i64,
@@ -659,34 +682,36 @@ fn get_neighbor_tile_from_hash_map(
 ) -> Option<PathBuf> {
     tiles_map
         .get(&(min_x, min_y, max_x, max_y))
-        .map(|_| Path::new(output_dir).join(format!("{}_{}_{}_{}", min_x, min_y, max_x, max_y)))
+        .map(|_| output_dir.join(format!("{}_{}_{}_{}", min_x, min_y, max_x, max_y)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         batch, check_previous_lidar_stage, find_dems, get_tiles_with_neighbors, run_lidar_stage,
+        BatchRequest, LidarStage,
     };
     use crate::{
         config::Config,
         error::{CassiniError, TileId},
         geo::transform::RenderTransform,
-        lidar::dem_with_buffer::{read_dem_with_buffer, DEM_WITH_BUFFER_FILE_NAME},
+        lidar::dem_with_buffer::read_dem_with_buffer,
         lidar::{
             test_tiles::{
                 counts_in, vegetation_counts, write_tile, write_tile_at, CELLS, MIN_X, MIN_Y,
                 POINTS, SIDE,
             },
-            VegetationLayers, VEGETATION_LAYERS_FILE_NAME,
+            VegetationLayers,
         },
         map::style::{WHITE, YELLOW},
-        pipeline::render::RenderOptions,
+        pipeline::options::RenderOptions,
         raster::grid::{Compression, Grid},
         tile::{Tile, TileWithNeighbors},
         vegetation::UndergrowthMode,
     };
     use std::{
         collections::HashMap,
+        num::NonZeroUsize,
         path::{Path, PathBuf},
     };
 
@@ -720,7 +745,7 @@ mod tests {
     #[test]
     fn finds_the_dems_of_the_tiles_containing_their_centre() {
         let dir = tempfile::tempdir().unwrap();
-        let input_dir = dir.path().to_str().unwrap();
+        let input_dir = dir.path();
         let tiles = [tile(0, 0), tile(1000, 0), tile(0, 1000)];
         // Names unrelated to the tiles, and upper case extensions.
         write_dem(&dir.path().join("b.TIF"), 0.0, 0.0);
@@ -762,7 +787,7 @@ mod tests {
         write_tile(&input.join("a.laz"), 0.0, 100.0, &POINTS);
         write_tile(&input.join("b.laz"), SIDE, 110.0, &[]);
         let output = dir.join("out");
-        get_tiles_with_neighbors(input.to_str().unwrap(), output.to_str().unwrap(), true).unwrap()
+        get_tiles_with_neighbors(&input, &output, true).unwrap()
     }
 
     #[test]
@@ -776,9 +801,7 @@ mod tests {
         std::fs::create_dir(input.join("folder.laz")).unwrap();
         let output = dir.path().join("out");
 
-        let tiles =
-            get_tiles_with_neighbors(input.to_str().unwrap(), output.to_str().unwrap(), false)
-                .unwrap();
+        let tiles = get_tiles_with_neighbors(&input, &output, false).unwrap();
 
         let laz_paths: Vec<_> = tiles.iter().map(|tile| &tile.laz_path).collect();
         assert_eq!(laz_paths, [&input.join("a.LAZ")]);
@@ -806,9 +829,7 @@ mod tests {
         }
         let output = dir.path().join("out");
 
-        let tiles =
-            get_tiles_with_neighbors(input.to_str().unwrap(), output.to_str().unwrap(), false)
-                .unwrap();
+        let tiles = get_tiles_with_neighbors(&input, &output, false).unwrap();
 
         let corners: Vec<(i64, i64)> = tiles
             .iter()
@@ -833,13 +854,12 @@ mod tests {
     fn render_batch(dir: &Path, config: Config) -> PathBuf {
         let output = dir.join("out");
         std::fs::create_dir(&output).unwrap();
-        batch(
-            dir.join("in").to_str().unwrap(),
-            output.to_str().unwrap(),
-            2,
-            false,
-            VegetationLayers::Height,
-            RenderOptions {
+        batch(BatchRequest {
+            input_dir: dir.join("in"),
+            output_dir: output.clone(),
+            threads: NonZeroUsize::new(2).unwrap(),
+            lidar_stage: LidarStage::Run(VegetationLayers::Height),
+            options: RenderOptions {
                 skip_vector: true,
                 skip_520: false,
                 undergrowth_mode: UndergrowthMode::None,
@@ -847,7 +867,7 @@ mod tests {
                 ocad: None,
             },
             config,
-        )
+        })
         .unwrap();
         output
     }
@@ -1001,8 +1021,8 @@ mod tests {
         let tiles = two_tiles(dir.path());
         run_lidar_stage(&tiles, 2, VegetationLayers::Height).unwrap();
         let (a, b) = (&tiles[0].tile, &tiles[1].tile);
-        let marker = |tile: &Tile| tile.lidar_dir_path.join(VEGETATION_LAYERS_FILE_NAME);
-        let filled_dem = |tile: &Tile| tile.render_dir_path.join(DEM_WITH_BUFFER_FILE_NAME);
+        let marker = |tile: &Tile| tile.artifacts().vegetation_layers();
+        let filled_dem = |tile: &Tile| tile.artifacts().dem_with_buffer();
         let check = |expected: &[&str]| {
             let message = check_previous_lidar_stage(&tiles).unwrap_err().to_string();
             for expected in expected {
@@ -1033,27 +1053,5 @@ mod tests {
             check_previous_lidar_stage(&tiles).unwrap(),
             VegetationLayers::Height
         );
-    }
-
-    #[test]
-    fn rejects_zero_threads_before_reading_input() {
-        let error = batch(
-            "this-directory-does-not-need-to-exist",
-            "unused",
-            0,
-            false,
-            VegetationLayers::Height,
-            RenderOptions {
-                skip_vector: false,
-                skip_520: false,
-                undergrowth_mode: UndergrowthMode::None,
-                shapefiles_dir: None,
-                ocad: None,
-            },
-            Config::default(),
-        )
-        .unwrap_err();
-
-        assert!(matches!(error, CassiniError::InvalidInput { .. }));
     }
 }

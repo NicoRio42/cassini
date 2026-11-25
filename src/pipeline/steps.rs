@@ -1,182 +1,159 @@
-//! The steps that the commands run.
+//! The steps that the single tile commands run: `process`, `lidar` and
+//! `render`.
 
 use crate::{
     config::{get_config, Config},
-    error::{Result, ResultContext},
+    error::{CassiniError, Result, ResultContext},
     files::check_not_an_artifact,
     lidar::dem_with_buffer::create_dem_with_buffer,
-    lidar::{generate_dem_and_vegetation_density_tiff_images_from_laz_file, VegetationLayers},
-    net::overpass::download_osm_file,
-    ocad::export::{check_template, write_ocd_file},
-    ocad::ocd::OcdTemplate,
-    pipeline::batch::batch,
-    pipeline::render::{render_tile_map, OcadOptions, RenderOptions, RENDER_STEP_FILES},
+    lidar::{generate_dem_and_vegetation_density_tiff_images_from_laz_file, FilledDem},
+    net::overpass::download_osm_file_if_missing,
+    ocad::export::write_ocd_file,
+    pipeline::options::{RenderOptions, VegetationLayers},
+    pipeline::render::{render_step_files, render_tile_map},
     tile::{get_extent_from_lidar_dir_path, Tile},
 };
-use std::{
-    fs::create_dir_all,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{fs::create_dir_all, path::PathBuf};
 
-pub fn process_single_tile(
-    file_path: &Path,
-    dem_path: Option<&Path>,
-    vegetation_layers: VegetationLayers,
-    output_dir_path: &Path,
-    options: RenderOptions,
-) -> Result<()> {
+/// A LiDAR file to process into a map, with `process`.
+pub struct ProcessRequest {
+    pub laz_path: PathBuf,
+    /// The DEM to use instead of computing it from the ground points.
+    pub dem_path: Option<PathBuf>,
+    pub vegetation_layers: VegetationLayers,
+    pub output_dir: PathBuf,
+    pub options: RenderOptions,
+}
+
+/// A LiDAR file to process into rasters, with `lidar`.
+pub struct LidarRequest {
+    pub laz_path: PathBuf,
+    /// The DEM to use instead of computing it from the ground points.
+    pub dem_path: Option<PathBuf>,
+    pub vegetation_layers: VegetationLayers,
+    pub output_dir: PathBuf,
+    /// A configuration to check, although the LiDAR step uses none.
+    pub config_path: Option<PathBuf>,
+}
+
+/// The LiDAR output of a tile to render, with `render`.
+pub struct RenderRequest {
+    pub input_dir: PathBuf,
+    pub output_dir: PathBuf,
+    /// The LiDAR output of the neighbouring tiles.
+    pub neighbors: Vec<PathBuf>,
+    pub options: RenderOptions,
+    pub config_path: Option<PathBuf>,
+}
+
+/// Processes a LiDAR file into a map, as a tile alone.
+pub fn process_single_tile(request: &ProcessRequest) -> Result<()> {
+    let ProcessRequest {
+        laz_path,
+        dem_path,
+        vegetation_layers,
+        output_dir,
+        options,
+    } = request;
     let config = get_config(None)?;
 
     // The render step replaces its own output, which must not be an input.
-    for input in [Some(file_path), dem_path].into_iter().flatten() {
-        check_not_an_artifact(input, output_dir_path, &RENDER_STEP_FILES)?;
+    for input in [Some(laz_path), dem_path.as_ref()].into_iter().flatten() {
+        check_not_an_artifact(input, output_dir, &render_step_files())?;
     }
     let extent = generate_dem_and_vegetation_density_tiff_images_from_laz_file(
-        file_path,
-        dem_path,
-        output_dir_path,
-        vegetation_layers,
-        true,
+        laz_path,
+        dem_path.as_deref(),
+        output_dir,
+        *vegetation_layers,
+        FilledDem::Write,
     )?;
     let tile = Tile {
-        lidar_dir_path: output_dir_path.to_path_buf(),
-        render_dir_path: output_dir_path.to_path_buf(),
+        lidar_dir_path: output_dir.clone(),
+        render_dir_path: output_dir.clone(),
         min_x: extent.min_x,
         min_y: extent.min_y,
         max_x: extent.max_x,
         max_y: extent.max_y,
     };
 
-    if options.shapefiles_dir.is_none() && !options.skip_vector {
-        download_osm_file_if_needed(&tile)?;
+    if options.needs_osm_file() {
+        download_osm_file_if_missing(&tile)?;
     }
 
-    render_and_export_tile(tile, vec![], &options, &config)
+    render_and_export_tile(&tile, &[], options, &config)
 }
 
-pub fn process_single_tile_lidar_step(
-    file_path: &Path,
-    dem_path: Option<&Path>,
-    vegetation_layers: VegetationLayers,
-    output_dir_path: &Path,
-    config_path: Option<&Path>,
-) -> Result<()> {
-    if config_path.is_some() {
-        get_config(config_path)?;
+/// Processes a LiDAR file into the rasters the render step reads.
+pub fn process_single_tile_lidar_step(request: &LidarRequest) -> Result<()> {
+    if let Some(config_path) = &request.config_path {
+        get_config(Some(config_path))?;
     }
 
     generate_dem_and_vegetation_density_tiff_images_from_laz_file(
-        file_path,
-        dem_path,
-        output_dir_path,
-        vegetation_layers,
-        false,
+        &request.laz_path,
+        request.dem_path.as_deref(),
+        &request.output_dir,
+        request.vegetation_layers,
+        FilledDem::Skip,
     )
     .map(|_| ())
 }
 
-pub fn process_single_tile_render_step(
-    input_dir_path: &Path,
-    output_dir_path: &Path,
-    neighbor_tiles: Vec<PathBuf>,
-    options: RenderOptions,
-    config_path: Option<&Path>,
-) -> Result<()> {
-    let config = get_config(config_path)?;
-    create_dir_all(output_dir_path).context(format!(
+/// Renders the LiDAR output of a tile into a map.
+pub fn process_single_tile_render_step(request: &RenderRequest) -> Result<()> {
+    let RenderRequest {
+        input_dir,
+        output_dir,
+        neighbors,
+        options,
+        config_path,
+    } = request;
+    for neighbor in neighbors {
+        if !neighbor.exists() {
+            return Err(CassiniError::InvalidInput {
+                message: format!("neighbor directory `{}` does not exist", neighbor.display()),
+            });
+        }
+    }
+
+    let config = get_config(config_path.as_deref())?;
+    create_dir_all(output_dir).context(format!(
         "could not create render output directory `{}`",
-        output_dir_path.display()
+        output_dir.display()
     ))?;
 
-    let (min_x, min_y, max_x, max_y) = get_extent_from_lidar_dir_path(input_dir_path)?;
+    let (min_x, min_y, max_x, max_y) = get_extent_from_lidar_dir_path(input_dir)?;
 
     let tile = Tile {
-        lidar_dir_path: input_dir_path.to_path_buf(),
-        render_dir_path: output_dir_path.to_path_buf(),
+        lidar_dir_path: input_dir.clone(),
+        render_dir_path: output_dir.clone(),
         min_x,
         min_y,
         max_x,
         max_y,
     };
 
-    if options.shapefiles_dir.is_none() && !options.skip_vector {
-        download_osm_file_if_needed(&tile)?;
+    if options.needs_osm_file() {
+        download_osm_file_if_missing(&tile)?;
     }
 
-    create_dem_with_buffer(&tile, &neighbor_tiles)?;
-    render_and_export_tile(tile, neighbor_tiles, &options, &config)
+    create_dem_with_buffer(&tile, neighbors)?;
+    render_and_export_tile(&tile, neighbors, options, &config)
 }
 
 /// Renders a single tile from its `dem_with_buffer.tif`, and exports it to
 /// `full-map.ocd` when requested.
 fn render_and_export_tile(
-    tile: Tile,
-    neighbor_tiles: Vec<PathBuf>,
+    tile: &Tile,
+    neighbor_tiles: &[PathBuf],
     options: &RenderOptions,
     config: &Config,
 ) -> Result<()> {
-    let features = render_tile_map(tile.clone(), neighbor_tiles, options, config)?;
+    let features = render_tile_map(tile, neighbor_tiles, options, config)?;
 
     match (&options.ocad, features) {
-        (Some(ocad), Some(features)) => write_ocd_file(&tile, &ocad.template, &features),
+        (Some(ocad), Some(features)) => write_ocd_file(tile, &ocad.template, &features),
         _ => Ok(()),
     }
-}
-
-/// Loads the OCAD template when the export is requested, before any
-/// processing, so that a template lacking symbols fails fast.
-pub fn load_ocad_options(
-    ocad: bool,
-    template_path: Option<&Path>,
-    simplify_tolerance: f64,
-) -> Result<Option<OcadOptions>> {
-    if !ocad {
-        return Ok(None);
-    }
-
-    let template = OcdTemplate::load(template_path)?;
-    check_template(&template)?;
-    Ok(Some(OcadOptions {
-        template: Arc::new(template),
-        simplify_tolerance,
-    }))
-}
-
-fn download_osm_file_if_needed(tile: &Tile) -> Result<()> {
-    let osm_path = tile
-        .render_dir_path
-        .join(format!("{:0>7}_{:0>7}.osm", tile.min_x, tile.max_y));
-
-    if !osm_path.exists() {
-        download_osm_file(
-            tile.min_x,
-            tile.min_y,
-            tile.max_x,
-            tile.max_y,
-            &tile.render_dir_path,
-        )?;
-    }
-    Ok(())
-}
-
-pub fn batch_process_tiles(
-    input_dir: &str,
-    output_dir: &str,
-    number_of_threads: usize,
-    skip_lidar: bool,
-    vegetation_layers: VegetationLayers,
-    options: RenderOptions,
-    config_path: Option<&Path>,
-) -> Result<()> {
-    let config = get_config(config_path)?;
-    batch(
-        input_dir,
-        output_dir,
-        number_of_threads,
-        skip_lidar,
-        vegetation_layers,
-        options,
-        config,
-    )
 }

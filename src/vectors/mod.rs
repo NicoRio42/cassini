@@ -1,6 +1,9 @@
+//! The vector layer: the OpenStreetMap or shapefile features of a tile,
+//! classified into ISOM symbols.
+
 pub(crate) mod coastlines;
 
-use crate::formats::osm::{read_osm_file, Tag};
+use crate::formats::osm::{read_osm_file, Tag, LINES_SHAPEFILE, MULTIPOLYGONS_SHAPEFILE};
 use crate::{
     constants::BUFFER,
     error::{Result, ResultContext},
@@ -94,12 +97,12 @@ pub fn get_map_features_from_osm_shapefiles(
     shapes_path: &Path,
     skip_520: bool,
 ) -> Result<Vec<MapFeature>> {
-    let multipolygons_path = shapes_path.join("multipolygons.shp");
+    let multipolygons_path = shapes_path.join(MULTIPOLYGONS_SHAPEFILE);
     let multipolygons = read_as::<_, Polygon, Record>(&multipolygons_path).context(format!(
         "could not read multipolygon shapefile `{}`",
         multipolygons_path.display()
     ))?;
-    let lines_path = shapes_path.join("lines.shp");
+    let lines_path = shapes_path.join(LINES_SHAPEFILE);
     let lines = read_as::<_, Polyline, Record>(&lines_path).context(format!(
         "could not read line shapefile `{}`",
         lines_path.display()

@@ -3,17 +3,13 @@
 //! failing batch never takes the server down and cancelling it is killing
 //! the process.
 
-use clap::ValueEnum;
 use log::info;
-use reqwest::{
-    blocking::Client,
-    header::{CONTENT_TYPE, USER_AGENT},
-};
-use serde::{Deserialize, Serialize};
+use reqwest::blocking::Client;
+use serde::Serialize;
 use std::{
     ffi::OsString,
-    fs::{self, File},
-    io::{BufRead, BufReader, Read, Write},
+    fs,
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -26,121 +22,13 @@ use std::{
 
 use super::ign::IgnTile;
 use crate::{
-    cli::DEFAULT_OCAD_SIMPLIFY_TOLERANCE,
     error::{CassiniError, Result, ResultContext},
-    lidar::VegetationLayers,
-    net::overpass::{
-        is_transient_status, retry_delay_from_response, DEFAULT_RETRY_DELAY, USER_AGENT_VALUE,
-    },
-    vegetation::UndergrowthMode,
+    net::http::{self, Cancel, RetryPolicy},
+    pipeline::options::BatchOptions,
 };
 
-/// The default of `batch --threads`.
-const DEFAULT_THREADS: usize = 3;
-const DOWNLOAD_RETRIES: usize = 5;
 /// The log lines a job keeps, the oldest ones dropped first.
 const MAX_LOG_LINES: usize = 5000;
-
-/// The `batch` options the web interface sets, with the same names and
-/// defaults as on the command line.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct BatchOptions {
-    pub threads: usize,
-    pub vegetation_layers: String,
-    pub undergrowth: String,
-    pub skip_vector: bool,
-    pub skip_520: bool,
-    pub ocad: bool,
-    pub ocad_template: Option<String>,
-    pub ocad_simplify: f64,
-}
-
-impl Default for BatchOptions {
-    fn default() -> Self {
-        Self {
-            threads: DEFAULT_THREADS,
-            vegetation_layers: value_name(VegetationLayers::Height),
-            undergrowth: value_name(UndergrowthMode::Merge),
-            skip_vector: false,
-            skip_520: false,
-            ocad: false,
-            ocad_template: None,
-            ocad_simplify: DEFAULT_OCAD_SIMPLIFY_TOLERANCE,
-        }
-    }
-}
-
-impl BatchOptions {
-    /// The values the web interface offers for the options taking one.
-    pub fn choices() -> serde_json::Value {
-        serde_json::json!({
-            "vegetation_layers": value_names::<VegetationLayers>(),
-            "undergrowth": value_names::<UndergrowthMode>(),
-        })
-    }
-
-    /// The `batch` arguments for these options, after the input directory.
-    fn args(&self) -> Result<Vec<OsString>> {
-        let invalid = |message: String| CassiniError::InvalidInput { message };
-        if self.threads == 0 {
-            return Err(invalid(
-                "the number of threads must be at least 1".to_owned(),
-            ));
-        }
-        VegetationLayers::from_str(&self.vegetation_layers, false).map_err(invalid)?;
-        UndergrowthMode::from_str(&self.undergrowth, false).map_err(invalid)?;
-        if !self.ocad_simplify.is_finite() || self.ocad_simplify < 0.0 {
-            return Err(invalid(
-                "the OCAD simplification tolerance must be a finite, non-negative number of meters"
-                    .to_owned(),
-            ));
-        }
-
-        let mut args: Vec<OsString> = vec![
-            "--threads".into(),
-            self.threads.to_string().into(),
-            "--vegetation-layers".into(),
-            self.vegetation_layers.clone().into(),
-            "--undergrowth".into(),
-            self.undergrowth.clone().into(),
-        ];
-        if self.skip_vector {
-            args.push("--skip-vector".into());
-        }
-        if self.skip_520 {
-            args.push("--skip-520".into());
-        }
-        if self.ocad {
-            args.push("--ocad".into());
-            args.push("--ocad-simplify".into());
-            args.push(self.ocad_simplify.to_string().into());
-            if let Some(template) = self.ocad_template.as_deref().map(str::trim) {
-                if !template.is_empty() {
-                    if !Path::new(template).is_file() {
-                        return Err(invalid(format!("OCAD template `{template}` not found")));
-                    }
-                    args.push("--ocad-template".into());
-                    args.push(template.into());
-                }
-            }
-        }
-        Ok(args)
-    }
-}
-
-fn value_name<T: ValueEnum>(value: T) -> String {
-    value
-        .to_possible_value()
-        .map(|value| value.get_name().to_owned())
-        .unwrap_or_default()
-}
-
-fn value_names<T: ValueEnum + Clone>() -> Vec<String> {
-    T::value_variants()
-        .iter()
-        .map(|value| value_name(value.clone()))
-        .collect()
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -210,8 +98,9 @@ pub struct Job {
 
 impl Job {
     /// Checks the options and starts the job in its own thread.
-    pub fn start(input: JobInput, client: Client) -> Result<Arc<Self>> {
-        let batch_args = input.options.args()?;
+    pub fn start(mut input: JobInput, client: Client) -> Result<Arc<Self>> {
+        input.options.validate()?;
+        let batch_args = input.options.to_args();
         let job = Arc::new(Self {
             tile_ids: input.tiles.iter().map(|tile| tile.id.clone()).collect(),
             state: Mutex::new(JobState {
@@ -276,18 +165,6 @@ impl Job {
         if let Some(child) = self.child.lock().unwrap().as_mut() {
             let _ = child.kill();
         }
-    }
-
-    fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
-    }
-
-    fn wait_for_retry(&self, delay: Duration) {
-        let state = self.state.lock().unwrap();
-        let _ = self
-            .cancel_wakeup
-            .wait_timeout_while(state, delay, |_| !self.is_cancelled())
-            .unwrap();
     }
 
     fn log(&self, line: String) {
@@ -369,133 +246,31 @@ impl Job {
     /// Downloads `url` to `path`, through a `.part` file renamed when
     /// complete. Returns `false` if the job was cancelled meanwhile.
     fn download_file(&self, client: &Client, url: &str, path: &Path) -> Result<bool> {
-        let mut part_path = path.as_os_str().to_owned();
-        part_path.push(".part");
-        let part_path = PathBuf::from(part_path);
-
-        let mut retries_left = DOWNLOAD_RETRIES;
-        loop {
-            if self.is_cancelled() {
-                let _ = fs::remove_file(&part_path);
-                return Ok(false);
-            }
-            let attempt = self.download_attempt(client, url, &part_path);
-            // A cancellation during a blocking request takes precedence
-            // over its eventual HTTP or read error.
-            if self.is_cancelled() {
-                let _ = fs::remove_file(&part_path);
-                return Ok(false);
-            }
-            match attempt {
-                Ok(completed) => {
-                    if !completed {
-                        let _ = fs::remove_file(&part_path);
-                        return Ok(false);
-                    }
-                    break;
-                }
-                Err(Attempt::Fail(error)) => {
-                    let _ = fs::remove_file(&part_path);
-                    return Err(error);
-                }
-                Err(Attempt::Retry(delay, reason)) => {
-                    if retries_left == 0 {
-                        let _ = fs::remove_file(&part_path);
-                        return Err(CassiniError::InvalidInput {
-                            message: format!("could not download `{url}`: {reason}"),
-                        });
-                    }
-                    retries_left -= 1;
+        http::download_to(
+            path,
+            url,
+            |client| client.get(url),
+            &http::Download {
+                client,
+                policy: RetryPolicy::DOWNLOADS,
+                cancel: self,
+                on_retry: &|error, delay, retries_left| {
                     self.log(format!(
-                        "Download failed: {reason}. Retrying in {delay:.0?} ({retries_left} retries left)"
-                    ));
-                    self.wait_for_retry(delay);
-                }
-            }
-        }
-
-        fs::rename(&part_path, path).context(format!(
-            "could not rename `{}` to `{}`",
-            part_path.display(),
-            path.display()
-        ))?;
-        Ok(true)
-    }
-
-    fn download_attempt(
-        &self,
-        client: &Client,
-        url: &str,
-        part_path: &Path,
-    ) -> std::result::Result<bool, Attempt> {
-        let mut response = client
-            .get(url)
-            .header(USER_AGENT, USER_AGENT_VALUE)
-            .send()
-            .map_err(|error| Attempt::Retry(DEFAULT_RETRY_DELAY, error.to_string()))?;
-
-        let status = response.status();
-        if !status.is_success() {
-            return Err(if is_transient_status(status.as_u16()) {
-                Attempt::Retry(
-                    retry_delay_from_response(&response),
-                    format!("HTTP status {status}"),
-                )
-            } else {
-                Attempt::Fail(CassiniError::HttpStatus {
-                    url: url.to_owned(),
-                    status: status.as_u16(),
-                })
-            });
-        }
-
-        // The DEM service answers errors with an XML document and status 200.
-        let content_type = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("")
-            .to_owned();
-        if content_type.contains("xml") || content_type.contains("html") {
-            let body = response.text().unwrap_or_default();
-            return Err(Attempt::Fail(CassiniError::InvalidInput {
-                message: format!(
-                    "`{url}` returned `{content_type}` instead of a file: {}",
-                    body.chars().take(500).collect::<String>()
-                ),
-            }));
-        }
-
-        if let Some(download) = self.state.lock().unwrap().download.as_mut() {
-            download.total = response.content_length();
-            download.bytes = 0;
-        }
-
-        let fail = |context: String| {
-            move |error: std::io::Error| Attempt::Fail(CassiniError::operation(context, error))
-        };
-        let mut file = File::create(part_path)
-            .map_err(fail(format!("could not create `{}`", part_path.display())))?;
-        let mut buffer = vec![0; 1 << 18];
-        loop {
-            if self.is_cancelled() {
-                return Ok(false);
-            }
-            let read = response
-                .read(&mut buffer)
-                .map_err(|error| Attempt::Retry(DEFAULT_RETRY_DELAY, error.to_string()))?;
-            if read == 0 {
-                break;
-            }
-            file.write_all(&buffer[..read])
-                .map_err(fail(format!("could not write `{}`", part_path.display())))?;
-            if let Some(download) = self.state.lock().unwrap().download.as_mut() {
-                download.bytes += read as u64;
-            }
-        }
-        file.flush()
-            .map_err(fail(format!("could not write `{}`", part_path.display())))?;
-        Ok(true)
+                        "Download failed: {}. Retrying in {delay:.0?} ({retries_left} retries left)",
+                        error.with_causes()
+                    ))
+                },
+                on_progress: &|bytes, total| {
+                    if let Some(download) = self.state.lock().unwrap().download.as_mut() {
+                        download.bytes = bytes;
+                        download.total = total;
+                    }
+                },
+                // The DEM service answers errors with an XML document and
+                // status 200.
+                reject_documents: true,
+            },
+        )
     }
 
     fn run_batch(self: &Arc<Self>, input: &JobInput, batch_args: &[OsString]) -> Result<JobStatus> {
@@ -585,9 +360,18 @@ impl Job {
     }
 }
 
-enum Attempt {
-    Retry(Duration, String),
-    Fail(CassiniError),
+impl Cancel for Job {
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    fn wait(&self, delay: Duration) {
+        let state = self.state.lock().unwrap();
+        let _ = self
+            .cancel_wakeup
+            .wait_timeout_while(state, delay, |_| !self.is_cancelled())
+            .unwrap();
+    }
 }
 
 fn file_name(path: &Path) -> String {
@@ -599,7 +383,7 @@ fn file_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{net::TcpListener, time::Instant};
+    use std::{io::Write, net::TcpListener, time::Instant};
     use tiny_http::{Header, Response, Server};
 
     fn start_download(url: String, dir: &Path) -> Arc<Job> {

@@ -6,8 +6,7 @@
 //! as dist's own updater would.
 
 use log::info;
-use reqwest::blocking::Client;
-use reqwest::header::{ACCEPT, USER_AGENT};
+use reqwest::header::ACCEPT;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -23,7 +22,7 @@ use std::{
 
 use crate::{
     error::{CassiniError, Result, ResultContext},
-    net::overpass::USER_AGENT_VALUE,
+    net::http,
 };
 
 const REPOSITORY: &str = "NicoRio42/cassini";
@@ -273,24 +272,12 @@ fn parse_tag(tag: &str) -> Option<Version> {
 
 fn fetch_latest_release(timeout: Duration) -> Result<Release> {
     let url = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
-    let client = Client::builder()
-        .timeout(timeout)
-        .build()
-        .context("could not create the HTTP client")?;
-    let response = client
+    let response = http::client(None, timeout)?
         .get(&url)
-        .header(USER_AGENT, USER_AGENT_VALUE)
         .header(ACCEPT, "application/vnd.github+json")
         .send()
         .context("could not query the latest release of Cassini")?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(CassiniError::HttpStatus {
-            url,
-            status: status.as_u16(),
-        });
-    }
-    let body = response
+    let body = http::check_status(response, &url)?
         .bytes()
         .context("could not read the latest release of Cassini")?;
     let release: GithubRelease =
@@ -405,23 +392,11 @@ fn check_executable_is_installed(receipt: &InstallReceipt, exe: &Path) -> Result
 
 fn download_installer(tag: &str) -> Result<PathBuf> {
     let url = format!("https://github.com/{REPOSITORY}/releases/download/{tag}/{INSTALLER_NAME}");
-    let client = Client::builder()
-        .timeout(UPGRADE_TIMEOUT)
-        .build()
-        .context("could not create the HTTP client")?;
-    let response = client
+    let response = http::client(None, UPGRADE_TIMEOUT)?
         .get(&url)
-        .header(USER_AGENT, USER_AGENT_VALUE)
         .send()
         .context("could not download the install script")?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(CassiniError::HttpStatus {
-            url,
-            status: status.as_u16(),
-        });
-    }
-    let script = response
+    let script = http::check_status(response, &url)?
         .bytes()
         .context("could not download the install script")?;
 

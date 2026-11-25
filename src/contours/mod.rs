@@ -1,3 +1,7 @@
+//! The contour layer: the contours extracted from the DEM, smoothed and
+//! culled into contours and form lines, drawn on the map and exported to
+//! OCAD.
+
 pub(crate) mod extract;
 pub(crate) mod formlines;
 pub(crate) mod shapefile;

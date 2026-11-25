@@ -1,57 +1,35 @@
+//! The render step of a tile: its map from the LiDAR output and the vector
+//! data.
+
 use crate::cliffs::slopes::create_slopes;
 use crate::config::Config;
 use crate::contours::extract::create_raw_contours;
 use crate::contours::generate_contours_with_pullautin_algorithme;
-use crate::error::{CassiniError, Result, ResultContext, TileId};
+use crate::error::{CassiniError, Result, ResultContext, Stage, TileId};
 use crate::files::{remove_artifacts, remove_shapefile_artifacts};
 use crate::geo::transform::RenderTransform;
 use crate::map::features::MapFeature;
 use crate::map::renderer::render_map_with_osm_vector_shapes;
-use crate::ocad::export::{SPILLED_OBJECTS_FILE_NAME, TILE_OCD_FILE_NAME};
-use crate::ocad::ocd::OcdTemplate;
+use crate::pipeline::options::RenderOptions;
 use crate::raster::grid::Grid;
+use crate::tile::{Artifact, ShapefileArtifact};
 use crate::vectors::{get_map_features_from_osm_file, get_map_features_from_osm_shapefiles};
 use crate::vegetation::areas::get_vegetation_features;
 use crate::{
-    cliffs::features::get_cliff_features,
-    cliffs::raster::render_cliffs,
-    lidar::dem_with_buffer::read_dem_with_buffer,
-    tile::Tile,
-    vegetation::{render_vegetation, UndergrowthMode},
+    cliffs::features::get_cliff_features, cliffs::raster::render_cliffs,
+    lidar::dem_with_buffer::read_dem_with_buffer, tile::Tile, vegetation::render_vegetation,
 };
 use log::info;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Instant;
 
-/// Options of the render step, shared by the `process`, `render` and `batch`
-/// commands.
-#[derive(Clone)]
-pub struct RenderOptions {
-    pub skip_vector: bool,
-    pub skip_520: bool,
-    pub undergrowth_mode: UndergrowthMode,
-    /// Shapefiles to use instead of the tile's OpenStreetMap data.
-    pub shapefiles_dir: Option<PathBuf>,
-    /// Also export the map to OCAD.
-    pub ocad: Option<OcadOptions>,
-}
-
-#[derive(Clone)]
-pub struct OcadOptions {
-    pub template: Arc<OcdTemplate>,
-    /// Douglas–Peucker tolerance in metres for the vegetation areas and the
-    /// cliffs, 0 to keep every traced vertex.
-    pub simplify_tolerance: f64,
-}
-
 /// Renders the tile to `full-map.png` from its filled DEM with buffer
-/// (`dem_with_buffer.tif`, see [`crate::lidar::dem_with_buffer::DEM_WITH_BUFFER_FILE_NAME`]),
+/// (`dem_with_buffer.tif`, see [`Artifact::DemWithBuffer`]),
 /// vegetation density rasters and vector data. Returns the map features to
 /// export when the OCAD export is requested.
 pub fn render_tile_map(
-    tile: Tile,
-    neighbor_tiles: Vec<PathBuf>,
+    tile: &Tile,
+    neighbor_tiles: &[PathBuf],
     options: &RenderOptions,
     config: &Config,
 ) -> Result<Option<Vec<MapFeature>>> {
@@ -59,27 +37,26 @@ pub fn render_tile_map(
     let height = tile.max_y - tile.min_y;
     if width <= 0 || height <= 0 {
         return Err(CassiniError::InvalidInput {
-            message: format!("tile {} has a non-positive extent", TileId::from(&tile)),
+            message: format!("tile {} has a non-positive extent", TileId::from(tile)),
         });
     }
 
-    let transform = RenderTransform::for_tile(&tile, config);
+    let transform = RenderTransform::for_tile(tile, config);
 
     // Nothing of a previous render in the same directory may be left, not
     // even an optional layer that this run does not write.
     remove_render_step_files(&tile.render_dir_path)?;
-    let undergrowth_path = tile.render_dir_path.join("undergrowth.png");
 
     let vegetation_rasters = render_vegetation(
-        &tile,
-        &neighbor_tiles,
+        tile,
+        neighbor_tiles,
         &transform,
         config,
         &options.undergrowth_mode,
     )?;
     let vegetation_features = match &options.ocad {
         Some(ocad) => get_vegetation_features(
-            &tile,
+            tile,
             &vegetation_rasters,
             config,
             &options.undergrowth_mode,
@@ -89,14 +66,14 @@ pub fn render_tile_map(
     };
     drop(vegetation_rasters);
 
-    let dem_with_buffer = read_dem_with_buffer(&tile)?;
-    let raw_contours = create_raw_contours(&tile, &dem_with_buffer)?;
-    create_slopes(&tile, &dem_with_buffer)?;
-    let slopes = Grid::<f32>::read_geotiff(&tile.render_dir_path.join("slopes.tif"))?;
-    render_cliffs(&tile, &slopes, &transform, config)?;
+    let dem_with_buffer = read_dem_with_buffer(tile)?;
+    let raw_contours = create_raw_contours(tile, &dem_with_buffer)?;
+    create_slopes(tile, &dem_with_buffer)?;
+    let slopes = Grid::<f32>::read_geotiff(&tile.artifacts().slopes())?;
+    render_cliffs(tile, &slopes, &transform, config)?;
     let cliff_features = match &options.ocad {
         Some(ocad) => get_cliff_features(
-            &tile,
+            tile,
             &slopes,
             &dem_with_buffer,
             config,
@@ -107,38 +84,23 @@ pub fn render_tile_map(
     drop(slopes);
     drop(dem_with_buffer);
     let contour_features =
-        generate_contours_with_pullautin_algorithme(&tile, raw_contours, &transform)?;
+        generate_contours_with_pullautin_algorithme(tile, raw_contours, &transform)?;
 
     info!("Tile {}. Rendering map to PNG", tile);
 
     let start = Instant::now();
 
-    let cliffs_path = tile.render_dir_path.join("cliffs.png");
-    let vegetation_path = tile.render_dir_path.join("vegetation.png");
-    let contours_path = tile.render_dir_path.join("contours.png");
-
     let osm_features = if let Some(shapefiles_dir) = &options.shapefiles_dir {
-        get_map_features_from_osm_shapefiles(&tile, shapefiles_dir, options.skip_520)?
+        get_map_features_from_osm_shapefiles(tile, shapefiles_dir, options.skip_520)?
     } else if !options.skip_vector {
-        let osm_path = tile
-            .render_dir_path
-            .join(format!("{:0>7}_{:0>7}.osm", tile.min_x, tile.max_y));
-        get_map_features_from_osm_file(&tile, &osm_path, options.skip_520)?
+        get_map_features_from_osm_file(tile, &tile.artifacts().osm(), options.skip_520)?
     } else {
         vec![]
     };
 
-    render_map_with_osm_vector_shapes(
-        &tile,
-        &transform,
-        &vegetation_path,
-        &undergrowth_path,
-        &contours_path,
-        &cliffs_path,
-        &osm_features,
-    )?;
+    render_map_with_osm_vector_shapes(tile, &transform, &osm_features)?;
 
-    let world_file_path = tile.render_dir_path.join("full-map.pgw");
+    let world_file_path = tile.artifacts().full_map_pgw();
     transform
         .write_world_file(&world_file_path)
         .context(format!("could not create `{}`", world_file_path.display()))?;
@@ -160,51 +122,29 @@ pub fn render_tile_map(
 
 /// The files the render step writes. `dem_with_buffer.tif` is not one of
 /// them: the render step reads it, and `--skip-lidar` reuses it.
-pub const RENDER_STEP_FILES: [&str; 13] = [
-    "cliffs.png",
-    "contours.png",
-    "dem_2m_with_buffer.tif",
-    TILE_OCD_FILE_NAME,
-    "full-map.pgw",
-    "full-map.png",
-    "high_vegetation_with_buffer.tif",
-    "low_vegetation_with_buffer.tif",
-    "medium_vegetation_with_buffer.tif",
-    SPILLED_OBJECTS_FILE_NAME,
-    "slopes.tif",
-    "undergrowth.png",
-    "vegetation.png",
-];
-
-/// The shapefiles the render step writes, without extension. Their
-/// directories can hold other files, which are kept.
-const RENDER_STEP_SHAPEFILES: [&str; 3] = [
-    "contours/contours",
-    "contours-raw/contours-raw",
-    "formlines/formlines",
-];
+pub fn render_step_files() -> Vec<&'static str> {
+    Artifact::file_names(Stage::Render)
+}
 
 /// Removes the files the render step writes from `dir_path`, leaving any
-/// other file in place.
+/// other file in place. The directories of its shapefiles can hold other
+/// files, which are kept.
 pub fn remove_render_step_files(dir_path: &Path) -> Result<()> {
-    remove_artifacts(dir_path, &RENDER_STEP_FILES)?;
-    remove_shapefile_artifacts(dir_path, &RENDER_STEP_SHAPEFILES)
+    remove_artifacts(dir_path, &render_step_files())?;
+    remove_shapefile_artifacts(dir_path, &ShapefileArtifact::paths_without_extension())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        remove_render_step_files, render_tile_map, RenderOptions, RENDER_STEP_FILES,
-        RENDER_STEP_SHAPEFILES,
-    };
+    use super::{remove_render_step_files, render_step_files, render_tile_map, RenderOptions};
     use crate::{
         config::Config,
         lidar::{
             generate_dem_and_vegetation_density_tiff_images_from_laz_file,
             test_tiles::{write_tile, POINTS},
-            VegetationLayers,
+            FilledDem, VegetationLayers,
         },
-        tile::Tile,
+        tile::{ShapefileArtifact, Tile},
         vegetation::UndergrowthMode,
     };
     use std::{collections::BTreeSet, path::Path};
@@ -236,7 +176,7 @@ mod tests {
             None,
             dir.path(),
             VegetationLayers::Height,
-            true,
+            FilledDem::Write,
         )
         .unwrap();
         // Files of the user, in directories named as those of the render step.
@@ -268,19 +208,21 @@ mod tests {
 
         // The second render replaces the output of the first.
         for _ in 0..2 {
-            render_tile_map(tile.clone(), vec![], &options, &Config::default()).unwrap();
+            render_tile_map(&tile, &[], &options, &Config::default()).unwrap();
         }
 
         let after = entries(dir.path());
         let written: Vec<&String> = after.difference(&before).collect();
         assert!(written.contains(&&"full-map.png".to_owned()));
         for path in &written {
-            let is_listed = RENDER_STEP_FILES.contains(&path.as_str())
-                || RENDER_STEP_SHAPEFILES.iter().any(|shapefile| {
-                    path.strip_prefix(shapefile)
-                        .is_some_and(|extension| extension.starts_with('.'))
-                        || shapefile.starts_with(&format!("{path}/"))
-                });
+            let is_listed = render_step_files().contains(&path.as_str())
+                || ShapefileArtifact::paths_without_extension()
+                    .iter()
+                    .any(|shapefile| {
+                        path.strip_prefix(shapefile)
+                            .is_some_and(|extension| extension.starts_with('.'))
+                            || shapefile.starts_with(&format!("{path}/"))
+                    });
             assert!(is_listed, "`{path}` is not a render step file");
         }
         remove_render_step_files(dir.path()).unwrap();

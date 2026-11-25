@@ -10,7 +10,7 @@ use crate::contours::shapefile::{contour_table, ContourRecord};
 use crate::error::{Result, ResultContext};
 use crate::raster::grid::Grid;
 use crate::raster::marching_squares::ContourLine;
-use crate::tile::Tile;
+use crate::tile::{ShapefileArtifact, Tile};
 
 /// The x and y coordinates of the vertices of a smoothed contour, and its
 /// elevation.
@@ -61,13 +61,13 @@ pub fn pullautin_smooth_contours(
         }
     }
 
-    let contours_dir = tile.render_dir_path.join("contours");
+    let contours_dir = tile.artifacts().shapefile_dir(ShapefileArtifact::Contours);
     create_dir_all(&contours_dir).context(format!(
         "could not create contour directory `{}`",
         contours_dir.display()
     ))?;
 
-    let contours_output_path = contours_dir.join("contours.shp");
+    let contours_output_path = tile.artifacts().shapefile(ShapefileArtifact::Contours);
     let mut writer =
         shapefile::Writer::from_path(&contours_output_path, contour_table()).context(format!(
             "could not create contour shapefile `{}`",
@@ -272,7 +272,7 @@ pub fn pullautin_smooth_contours(
 }
 
 pub fn get_elevation_matrix_from_dem(tile: &Tile) -> Result<Vec<Vec<f64>>> {
-    let dem = Grid::<f64>::read_geotiff(&tile.render_dir_path.join("dem_2m_with_buffer.tif"))?;
+    let dem = Grid::<f64>::read_geotiff(&tile.artifacts().dem_2m_with_buffer())?;
     let (width, height) = (dem.width, dem.height);
     let mut avg_alt = vec![vec![f64::NAN; height + 2]; width + 2];
 

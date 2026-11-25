@@ -68,7 +68,7 @@ Severity reflects user impact: **High** means wrong output or data loss in a sup
 
 ### B1. The contour layer ignores `dpi_resolution` (High)
 
-[`pullautin_contours_render.rs:191`](../../src/pullautin_contours_render.rs) converts contour vertices to pixels with the literal `600.0 / 254.0`. So do lines 220–222 and 352–353. On line 41 of the same function, `buffer_in_pixels` uses `config.dpi_resolution`. The pixel-unit constants `curvew`, `dashlength`, `gaplength` and `minimumgap` are also tuned for 600 DPI.
+[`pullautin_contours_render.rs:191`](../../src/contours/formlines.rs) converts contour vertices to pixels with the literal `600.0 / 254.0`. So do lines 220–222 and 352–353. On line 41 of the same function, `buffer_in_pixels` uses `config.dpi_resolution`. The pixel-unit constants `curvew`, `dashlength`, `gaplength` and `minimumgap` are also tuned for 600 DPI.
 
 `Config::validate` accepts any DPI from 0 to 2400. At any value other than 600, `contours.png` is drawn at the wrong scale and offset, and is misaligned with the vegetation, cliffs and vectors in `full-map.png`. No test renders at another DPI.
 
@@ -76,7 +76,7 @@ Severity reflects user impact: **High** means wrong output or data loss in a sup
 
 ### B2. `process` and `lidar` delete everything in their output directory (High)
 
-[`lidar.rs:261`](../../src/lidar.rs) calls `remove_dir_content_except(output_dir_path, &[osm_file])`. This empties the output directory except for the OSM file, and no check limits which directory it can be. The cleanup was added for issue #7.
+[`lidar.rs:261`](../../src/lidar/mod.rs) calls `remove_dir_content_except(output_dir_path, &[osm_file])`. This empties the output directory except for the OSM file, and no check limits which directory it can be. The cleanup was added for issue #7.
 
 As a result, `cassini process data/tile.laz -o data` or `cassini lidar tile.laz -o .` deletes every file and subdirectory there. That includes `config.json`, other LiDAR files and the input LAZ file itself. On Unix the open file handle keeps the read working, so the input is deleted silently.
 
@@ -88,8 +88,8 @@ As a result, `cassini process data/tile.laz -o data` or `cassini lidar tile.laz 
 
 The tiles and the merge round pixel positions differently:
 
-- [`render.rs:68`](../../src/render.rs) truncates each tile to `floor(1000 m × 600 / 254) = 2362` px.
-- [`merge.rs:109`](../../src/merge.rs) places each tile at `floor(offset × 600 / 254)`.
+- [`render.rs:68`](../../src/pipeline/render.rs) truncates each tile to `floor(1000 m × 600 / 254) = 2362` px.
+- [`merge.rs:109`](../../src/pipeline/merge.rs) places each tile at `floor(offset × 600 / 254)`.
 
 The exact width is 2362.205 px, so the truncation error builds up. Simulated in `f32`:
 
@@ -105,7 +105,7 @@ At 600 DPI, a transparent column or row appears every 5 tiles (5 km) in `merged-
 
 ### B4. Vector features are snapped to whole metres (Medium)
 
-[`map_renderer.rs:456`](../../src/map_renderer.rs) computes `(point.x as i64 - self.min_x) as f32 * self.scale_factor`. The `as i64` truncates every OSM or shapefile vertex to the metre below it before scaling. At 600 DPI that is an error of up to 2.4 px, which shows on building outlines, narrow paths and short segments, and it grows with DPI. The OCAD export uses the unrounded `f64` coordinates, so the PNG and the OCD file disagree.
+[`map_renderer.rs:456`](../../src/map/renderer.rs) computes `(point.x as i64 - self.min_x) as f32 * self.scale_factor`. The `as i64` truncates every OSM or shapefile vertex to the metre below it before scaling. At 600 DPI that is an error of up to 2.4 px, which shows on building outlines, narrow paths and short segments, and it grows with DPI. The OCAD export uses the unrounded `f64` coordinates, so the PNG and the OCD file disagree.
 
 **Fix:** `((point.x - self.min_x as f64) * scale) as f32`, and the same for y.
 
@@ -113,15 +113,15 @@ At 600 DPI, a transparent column or row appears every 5 tiles (5 km) in `merged-
 
 There are three separate problems:
 
-- **Wrong origin:** [`world_file.rs`](../../src/world_file.rs) writes the tile's top-left corner as the reference point. The world-file convention (lines 5–6) is the centre of the top-left pixel, so `full-map.pgw` and `merged-map*.pgw` are shifted by half a pixel: 0.21 m at 600 DPI, more at lower DPI. Check this against how QGIS and OCAD georeference the PNG before changing it.
-- **`f32` precision:** `create_world_file` takes `f32`, and [`merge.rs:82`](../../src/merge.rs) computes the chunk bounds in `f32`. At Lambert-93 northings (6–7 × 10⁶ m) the `f32` resolution is 0.5 m, so the world file of every chunk below the first row can be off by up to 0.25 m.
+- **Wrong origin:** [`world_file.rs`](../../src/geo/world_file.rs) writes the tile's top-left corner as the reference point. The world-file convention (lines 5–6) is the centre of the top-left pixel, so `full-map.pgw` and `merged-map*.pgw` are shifted by half a pixel: 0.21 m at 600 DPI, more at lower DPI. Check this against how QGIS and OCAD georeference the PNG before changing it.
+- **`f32` precision:** `create_world_file` takes `f32`, and [`merge.rs:82`](../../src/pipeline/merge.rs) computes the chunk bounds in `f32`. At Lambert-93 northings (6–7 × 10⁶ m) the `f32` resolution is 0.5 m, so the world file of every chunk below the first row can be off by up to 0.25 m.
 - **Pixel size mismatch:** the chunk origin is `min + px / total_width × geo_width`. `total_width` is a `ceil`, so the ground size of a pixel implied by the origins differs from the `resolution` written on line 1. Use `min + px × resolution`.
 
 **Fix:** use `f64` throughout, take origins from the transform (A3), and add a world-file unit test.
 
 ### B6. Batch input discovery is inconsistent and fragile (Medium)
 
-[`batch.rs:383`](../../src/batch.rs) accepts only the exact extension `laz` and does not skip hidden files. `geotiff_paths` does both, a few lines below. As a result:
+[`batch.rs:383`](../../src/pipeline/batch.rs) accepts only the exact extension `laz` and does not skip hidden files. `geotiff_paths` does both, a few lines below. As a result:
 
 - **macOS AppleDouble files** (`._LHD_….laz`, written on exFAT and network drives) pass the filter. `read_tile_id` then fails on them and aborts the whole batch. The DEM discovery already skips them.
 - **`.LAZ` files** are silently ignored by `batch`. The web UI's [`laz_files_in`](../../src/ui/mod.rs) matches case-insensitively, so it lists them as present.
@@ -130,7 +130,7 @@ There are three separate problems:
 
 ### B7. `process` cannot take a configuration file (Low)
 
-`process` always reads `./config.json` ([`main.rs:335`](../../src/main.rs)), while `lidar`, `render` and `batch` take `-C/--config`. The docs only promise the option for those three, but there is no reason for `process` to differ.
+`process` always reads `./config.json` ([`main.rs:335`](../../src/pipeline/steps.rs)), while `lidar`, `render` and `batch` take `-C/--config`. The docs only promise the option for those three, but there is no reason for `process` to differ.
 
 `lidar --config` loads and validates the file, then discards it, because the LiDAR stage uses no configuration. Either drop the option or say so in its help.
 
@@ -143,14 +143,14 @@ The `// Update the docs when modifying` comments have not prevented this. See M5
 
 ### B9. Raster cells are drawn at their corner instead of their centre (Low, verify)
 
-- **Cliffs:** [`cliffs.rs:39`](../../src/cliffs.rs) centres each cliff dot on the top-left corner of its 0.5 m slope cell, which shifts the cliffs 0.25 m south-east.
-- **High vegetation:** [`vegetation.rs`](../../src/vegetation.rs) centres the white ellipse of each 1 m cell on its corner as well.
+- **Cliffs:** [`cliffs.rs:39`](../../src/cliffs/raster.rs) centres each cliff dot on the top-left corner of its 0.5 m slope cell, which shifts the cliffs 0.25 m south-east.
+- **High vegetation:** [`vegetation.rs`](../../src/vegetation/mod.rs) centres the white ellipse of each 1 m cell on its corner as well.
 
 Both are sub-metre, but they stack up with B4. The OCAD export uses cell centres (`Window::center`), so the PNG and the OCD file disagree slightly. Check against a reference render before changing it, since the vegetation look was tuned visually.
 
 ### B10. The Overpass bounding box does not follow the Lambert-93 grid (Low)
 
-[`download.rs:56`](../../src/download.rs) transforms only the south-west and north-east corners to WGS 84. The Lambert-93 grid is rotated against meridians, by up to about 3° at the edges of France. The transformed rectangle therefore misses part of the other two corners: about 1.4 km × tan(3°) ≈ 75 m. The 200 m buffer absorbs it, so the tile itself is covered, but the effective buffer is smaller at two corners.
+[`download.rs:56`](../../src/net/overpass.rs) transforms only the south-west and north-east corners to WGS 84. The Lambert-93 grid is rotated against meridians, by up to about 3° at the edges of France. The transformed rectangle therefore misses part of the other two corners: about 1.4 km × tan(3°) ≈ 75 m. The 200 m buffer absorbs it, so the tile itself is covered, but the effective buffer is smaller at two corners.
 
 **Fix:** transform all four corners and take the min/max.
 
@@ -166,11 +166,11 @@ Two identical runs can produce byte-different OCD files, which makes regression 
 
 ### B12. Coastlines are processed in `f32` world coordinates (Low)
 
-[`vectors.rs:267`](../../src/vectors.rs) and line 430, [`coastlines.rs`](../../src/coastlines.rs) and [`helpers.rs`](../../src/helpers.rs) store Lambert-93 coordinates in `f32`, which has a 0.5 m step at those northings. The impact is limited to coastlines and the tile-intersection tests, but the fix is mechanical: use `f64`, or tile-relative coordinates.
+[`vectors.rs:267`](../../src/vectors/mod.rs) and line 430, [`coastlines.rs`](../../src/vectors/coastlines.rs) and [`helpers.rs`](../../src/geo/geometry.rs) store Lambert-93 coordinates in `f32`, which has a 0.5 m step at those northings. The impact is limited to coastlines and the tile-intersection tests, but the fix is mechanical: use `f64`, or tile-relative coordinates.
 
 ### B13. A NaN can panic the area vectorization (Low)
 
-[`vectorization.rs:317`](../../src/vectorization.rs) sorts with `partial_cmp(..).unwrap()`. Use `total_cmp`.
+[`vectorization.rs:317`](../../src/map/trace.rs) sorts with `partial_cmp(..).unwrap()`. Use `total_cmp`.
 
 ## Architecture
 
@@ -193,7 +193,7 @@ This has several consequences:
 
 ### A2. Stage outputs are still an implicit file protocol
 
-File names are string literals scattered across modules: `"slopes.tif"`, `"contours.png"`, `"cliffs.png"`, `"full-map.png"`, `"undergrowth.png"`, `"extent.txt"`, `"dem.tif"`, `"<name>_with_buffer.tif"`. The OSM file name format `{:0>7}_{:0>7}.osm` alone is repeated in 5 places. `RENDER_STEP_FILES` in [`render.rs`](../../src/render.rs) is a hand-maintained list of 17 entries that must match what the other modules write. B2 exists because no equivalent list exists for the LiDAR stage.
+File names are string literals scattered across modules: `"slopes.tif"`, `"contours.png"`, `"cliffs.png"`, `"full-map.png"`, `"undergrowth.png"`, `"extent.txt"`, `"dem.tif"`, `"<name>_with_buffer.tif"`. The OSM file name format `{:0>7}_{:0>7}.osm` alone is repeated in 5 places. `RENDER_STEP_FILES` in [`render.rs`](../../src/pipeline/render.rs) is a hand-maintained list of 17 entries that must match what the other modules write. B2 exists because no equivalent list exists for the LiDAR stage.
 
 **Recommendation:** add a `TileArtifacts` type (`tile.rs` is the natural home) with one method per artifact (`dem()`, `slopes()`, `osm()`, `full_map_png()`, …) and the per-stage lists derived from it. Pass it instead of `Tile` plus string joins. A versioned manifest, as the old report proposed, can come later. The `vegetation_layers.txt` marker shows the need is real.
 
@@ -220,7 +220,7 @@ Replace the `"Tile min_x={} min_y={} max_x={} max_y={}. …"` log prefix (34 cop
 
 ### A4. `MapRenderer` holds 14 full-size layers and one method per symbol
 
-[`map_renderer.rs`](../../src/map_renderer.rs) allocates or loads 14 RGBA canvases up front. At 600 DPI each one is about 22 MB, so about 310 MB per tile, and about 1 GB with the default 3 batch threads, before vegetation and DEM buffers. The API is by value (`fn symbol(mut self, …) -> MapRenderer`), with one method per ISOM symbol, plus a 60-line `match` in [`vectors.rs`](../../src/vectors.rs) mapping `MapFeature` to those methods. Adding a symbol means editing `constants.rs`, `map_renderer.rs`, `vectors.rs`, `map_features.rs` and `ocad_export.rs`.
+[`map_renderer.rs`](../../src/map/renderer.rs) allocates or loads 14 RGBA canvases up front. At 600 DPI each one is about 22 MB, so about 310 MB per tile, and about 1 GB with the default 3 batch threads, before vegetation and DEM buffers. The API is by value (`fn symbol(mut self, …) -> MapRenderer`), with one method per ISOM symbol, plus a 60-line `match` in [`vectors.rs`](../../src/map/renderer.rs) mapping `MapFeature` to those methods. Adding a symbol means editing `constants.rs`, `map_renderer.rs`, `vectors.rs`, `map_features.rs` and `ocad_export.rs`.
 
 **Recommendation:**
 
@@ -232,7 +232,7 @@ This also gives the OCAD symbol mapping and the PNG styling a single list of sym
 
 ### A5. Batch scheduling is static and memory-unaware
 
-`chunk_size = tiles.len().div_ceil(threads)` ([`batch.rs:74`](../../src/batch.rs)) assigns fixed chunks up front. With 10 tiles and 3 threads that is 4/4/2, and a slow tile stalls its whole chunk. LAZ decompression already uses every core, as the `--threads` help says, so the effective parallelism is unclear.
+`chunk_size = tiles.len().div_ceil(threads)` ([`batch.rs:74`](../../src/pipeline/batch.rs)) assigns fixed chunks up front. With 10 tiles and 3 threads that is 4/4/2, and a slow tile stalls its whole chunk. LAZ decompression already uses every core, as the `--threads` help says, so the effective parallelism is unclear.
 
 The neighbour lookup is 8 hand-written calls with exact `(min_x, min_y, max_x, max_y)` keys, which only works for equally sized, aligned tiles. That is fine for IGN, but nothing checks the assumption.
 
@@ -244,7 +244,7 @@ The neighbour lookup is 8 hand-written calls with exact `(min_x, min_y, max_x, m
 
 ### A6. HTTP code is duplicated four times
 
-[`download.rs`](../../src/download.rs) (Overpass), [`ui/job.rs`](../../src/ui/job.rs) (LAZ and DEM downloads), [`ui/ign.rs`](../../src/ui/ign.rs) (IGN index) and [`update.rs`](../../src/update.rs) (GitHub) each build their own `reqwest` client with their own timeouts. Two of them contain their own retry loop and `.part` file handling. `ui/job.rs` already borrows `is_transient_status` and `retry_delay_from_response` from `download.rs`, which shows the shared module that is missing.
+[`download.rs`](../../src/net/overpass.rs) (Overpass), [`ui/job.rs`](../../src/ui/job.rs) (LAZ and DEM downloads), [`ui/ign.rs`](../../src/ui/ign.rs) (IGN index) and [`update.rs`](../../src/update.rs) (GitHub) each build their own `reqwest` client with their own timeouts. Two of them contain their own retry loop and `.part` file handling. `ui/job.rs` already borrows `is_transient_status` and `retry_delay_from_response` from `download.rs`, which shows the shared module that is missing.
 
 **Recommendation:** an `http` module with:
 
@@ -280,7 +280,7 @@ Adding a `batch` option means editing the clap definition, `BatchOptions`, `Batc
 
 ### A9. The Pullautin port is one 470-line function
 
-[`pullautin_contours_render.rs`](../../src/pullautin_contours_render.rs) takes `&Vec<Vec<f64>>`, keeps Karttapullautin's names (`help2`, `curvew`, `sxmax`, `formlineaddition`) and inline constants, and inside the same loop:
+[`pullautin_contours_render.rs`](../../src/contours/formlines.rs) takes `&Vec<Vec<f64>>`, keeps Karttapullautin's names (`help2`, `curvew`, `sxmax`, `formlineaddition`) and inline constants, and inside the same loop:
 
 - computes the steepness;
 - culls form lines;
@@ -309,10 +309,10 @@ Apart from `osm_import/` and `ui/`, `src/` has 40 modules in one directory. The 
 
 Several modules mix themes:
 
-- [`dem.rs`](../../src/dem.rs) holds the LiDAR-stage `dem_with_buffer` functions and the render-stage contour and slope extraction.
-- [`helpers.rs`](../../src/helpers.rs) mixes filesystem cleanup with segment intersection.
+- [`dem.rs`](../../src/lidar/dem_with_buffer.rs) holds the LiDAR-stage `dem_with_buffer` functions and the render-stage contour and slope extraction.
+- [`helpers.rs`](../../src/geo/geometry.rs) mixes filesystem cleanup with segment intersection.
 - [`constants.rs`](../../src/constants.rs) mixes grid sizes with colours and ISOM symbol widths.
-- [`vectors.rs`](../../src/vectors.rs) both classifies OSM features and drives `MapRenderer` (`render_map_with_osm_vector_shapes`).
+- [`vectors.rs`](../../src/map/renderer.rs) both classifies OSM features and drives `MapRenderer` (`render_map_with_osm_vector_shapes`).
 
 Grouping these into folders is worth doing. Folders alone are cosmetic, though: the value comes from a **dependency direction** that the folders make visible and reviewable. Today the dependencies run in every direction:
 
@@ -456,8 +456,8 @@ Add a build-only job on macOS and Windows if CI minutes allow, since Skia linkin
 
 ### M3. Dead code, naming and leftovers
 
-- [`constants.rs`](../../src/constants.rs): underscore-prefixed unused constants (`_CONTOUR_THICKNESS_MILLIMETTER`, `_MAJOR_POWERLINE_*`, `_FORM_CONTOUR_*`, `_DOUBLE_TRACK_WIDE_ROAD_CENTRAL_WIDTH`).
-- [`canvas.rs`](../../src/canvas.rs): unused methods `_set_stroke_cap_round` and `_unset_stroke_cap`.
+- [`constants.rs`](../../src/map/style.rs): underscore-prefixed unused constants (`_CONTOUR_THICKNESS_MILLIMETTER`, `_MAJOR_POWERLINE_*`, `_FORM_CONTOUR_*`, `_DOUBLE_TRACK_WIDE_ROAD_CENTRAL_WIDTH`).
+- [`canvas.rs`](../../src/map/canvas.rs): unused methods `_set_stroke_cap_round` and `_unset_stroke_cap`.
 - An empty `// TODO` at `map_renderer.rs:269`, and a stale TODO about `img.save` at `pullautin_contours_render.rs:486`.
 - Two unrelated `CONTOUR_INTERVAL` constants: 2.5 m extraction in `dem.rs`, 5 m symbol interval in `pullautin_contours_render.rs`. Rename them (`CONTOUR_EXTRACTION_INTERVAL`, `MAP_CONTOUR_INTERVAL`).
 - Misspellings that leak into identifiers: `algorithme`, `MILLIMETTER`, `INCROSSABLE`, `scalefactor`.

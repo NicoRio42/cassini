@@ -1,14 +1,20 @@
 //! The command line: its arguments, and the dispatch of its commands.
 
 mod commands;
+#[cfg(test)]
+mod reference;
 
 pub use commands::run;
 
-use crate::{lidar::VegetationLayers, vegetation::UndergrowthMode};
+use crate::pipeline::options::{
+    BatchOptions, OcadArgs, RenderArgs, VegetationArgs, DEFAULT_BATCH_INPUT_DIR,
+    DEFAULT_BATCH_OUTPUT_DIR, DEFAULT_LIDAR_OUTPUT_DIR, DEFAULT_TILE_OUTPUT_DIR,
+};
 use clap::{Parser, Subcommand};
-use std::{num::NonZeroUsize, path::PathBuf};
+use std::path::PathBuf;
 
-// Update the docs when modifying
+/// The command line. The reference documentation is generated from it (see
+/// `reference.rs`).
 #[derive(Parser, Debug)]
 #[command(
     version,
@@ -26,7 +32,7 @@ enum Commands {
     /// Generate a map from a single LiDAR file
     Process {
         #[arg(help = "The path to the LiDAR file to process")]
-        file_path: String,
+        file_path: PathBuf,
 
         #[arg(
             long,
@@ -42,32 +48,15 @@ enum Commands {
             long,
             short,
             help = "The output directory for the processed LiDAR file",
-            default_value = "tile"
+            default_value = DEFAULT_TILE_OUTPUT_DIR
         )]
-        output_dir: Option<String>,
+        output_dir: PathBuf,
 
-        #[arg(long, help = "Skip the vector processing stage of the pipeline")]
-        skip_vector: bool,
+        #[command(flatten)]
+        shapefiles: ShapefilesArgs,
 
-        #[arg(
-            long,
-            help = "Prevent the vector renderer to draw the 520 (area that shall not be entered) symbol"
-        )]
-        skip_520: bool,
-
-        #[arg(
-            long,
-            help = "Path to a directory containing shapefiles to use instead of downloading from OpenStreetMap"
-        )]
-        shapefiles: Option<String>,
-
-        #[arg(
-            long,
-            value_enum,
-            help = "Undergrowth rendering mode",
-            default_value = "merge"
-        )]
-        undergrowth: UndergrowthMode,
+        #[command(flatten)]
+        render: RenderArgs,
 
         #[command(flatten)]
         ocad: OcadArgs,
@@ -76,7 +65,7 @@ enum Commands {
     /// Run only the LiDAR processing step for a single tile
     Lidar {
         #[arg(help = "The path to the LiDAR file to process")]
-        file_path: String,
+        file_path: PathBuf,
 
         #[arg(
             long,
@@ -92,12 +81,12 @@ enum Commands {
             long,
             short,
             help = "The output directory for the processed LiDAR file",
-            default_value = "lidar"
+            default_value = DEFAULT_LIDAR_OUTPUT_DIR
         )]
-        output_dir: Option<String>,
+        output_dir: PathBuf,
 
-        #[arg(long, short = 'C', help = "The path to the configuration file to use")]
-        config: Option<PathBuf>,
+        #[command(flatten)]
+        config: ConfigArgs,
     },
 
     /// Run only the map generation step for a single tile
@@ -105,48 +94,31 @@ enum Commands {
         #[arg(
             help = "The path to the directory containing the output of the LiDAR processing step"
         )]
-        input_dir: String,
+        input_dir: PathBuf,
 
-        #[arg(long, short = 'C', help = "The path to the configuration file to use")]
-        config: Option<PathBuf>,
+        #[command(flatten)]
+        config: ConfigArgs,
 
         #[arg(
             long,
             short,
             help = "The output directory for the processed LiDAR file",
-            default_value = "tile"
+            default_value = DEFAULT_TILE_OUTPUT_DIR
         )]
-        output_dir: Option<String>,
+        output_dir: PathBuf,
 
         #[arg(
             long,
             short,
             help = "A list of directories containing the output of the LiDAR processing step for neighboring tiles"
         )]
-        neighbors: Vec<String>,
+        neighbors: Vec<PathBuf>,
 
-        #[arg(long, help = "Skip the vector processing stage of the pipeline")]
-        skip_vector: bool,
+        #[command(flatten)]
+        shapefiles: ShapefilesArgs,
 
-        #[arg(
-            long,
-            help = "Prevent the vector renderer to draw the 520 (area that shall not be entered) symbol"
-        )]
-        skip_520: bool,
-
-        #[arg(
-            long,
-            help = "Path to a directory containing shapefiles to use instead of downloading from OpenStreetMap"
-        )]
-        shapefiles: Option<String>,
-
-        #[arg(
-            long,
-            value_enum,
-            help = "Undergrowth rendering mode",
-            default_value = "merge"
-        )]
-        undergrowth: UndergrowthMode,
+        #[command(flatten)]
+        render: RenderArgs,
 
         #[command(flatten)]
         ocad: OcadArgs,
@@ -156,58 +128,23 @@ enum Commands {
     Batch {
         #[arg(
             help = "The path to the directory containing the LiDAR files to process",
-            default_value = "in"
+            default_value = DEFAULT_BATCH_INPUT_DIR
         )]
-        input_dir: Option<String>,
+        input_dir: PathBuf,
 
-        #[arg(long, short = 'C', help = "The path to the configuration file to use")]
-        config: Option<PathBuf>,
+        #[command(flatten)]
+        config: ConfigArgs,
 
         #[arg(
             long,
             short,
             help = "The output directory for the processed LiDAR files",
-            default_value = "out"
+            default_value = DEFAULT_BATCH_OUTPUT_DIR
         )]
-        output_dir: Option<String>,
-
-        #[arg(
-            long,
-            short,
-            help = "Number of tiles processed in parallel in batch mode. LiDAR decompression also uses every CPU core, whatever this number",
-            default_value = "3"
-        )]
-        threads: Option<NonZeroUsize>,
-
-        #[arg(
-            long,
-            conflicts_with = "vegetation_layers",
-            help = "Skip the LiDAR processing stage of the pipeline (only if you already ran cassini once with the same input files). The vegetation layers are those of that run"
-        )]
-        skip_lidar: bool,
+        output_dir: PathBuf,
 
         #[command(flatten)]
-        vegetation: VegetationArgs,
-
-        #[arg(long, help = "Skip the vector processing stage of the pipeline")]
-        skip_vector: bool,
-
-        #[arg(
-            long,
-            help = "Prevent the vector renderer to draw the 520 (area that shall not be entered) symbol"
-        )]
-        skip_520: bool,
-
-        #[arg(
-            long,
-            value_enum,
-            help = "Undergrowth rendering mode",
-            default_value = "merge"
-        )]
-        undergrowth: UndergrowthMode,
-
-        #[command(flatten)]
-        ocad: OcadArgs,
+        options: BatchOptions,
     },
 
     /// Output a default config.json file.
@@ -233,55 +170,29 @@ enum Commands {
 }
 
 #[derive(clap::Args, Debug)]
-struct VegetationArgs {
-    #[arg(
-        long,
-        value_enum,
-        help = "How the vegetation points are sorted into the low, medium and high vegetation layers: by height above the ground, or by LiDAR classification",
-        default_value = "height"
-    )]
-    vegetation_layers: VegetationLayers,
+struct ConfigArgs {
+    #[arg(long, short = 'C', help = "The path to the configuration file to use")]
+    config: Option<PathBuf>,
 }
 
 #[derive(clap::Args, Debug)]
-struct OcadArgs {
+struct ShapefilesArgs {
     #[arg(
         long,
-        help = "Also export the map as an OCAD 12 file (full-map.ocd, or merged-map.ocd for a batch)"
+        help = "Path to a directory containing shapefiles to use instead of downloading from OpenStreetMap"
     )]
-    ocad: bool,
-
-    #[arg(
-        long,
-        requires = "ocad",
-        help = "Path to an OCAD 12 file whose symbols to use for the OCAD export, instead of the built-in ISOM 2017-2 symbol set"
-    )]
-    ocad_template: Option<PathBuf>,
-
-    #[arg(
-        long,
-        requires = "ocad",
-        default_value_t = DEFAULT_OCAD_SIMPLIFY_TOLERANCE,
-        value_parser = parse_simplify_tolerance,
-        help = "Tolerance in meters for simplifying the vegetation areas and cliffs of the OCAD export, 0 to keep every traced vertex"
-    )]
-    ocad_simplify: f64,
-}
-
-pub(crate) const DEFAULT_OCAD_SIMPLIFY_TOLERANCE: f64 = 0.5; // Update the docs when modifying
-
-fn parse_simplify_tolerance(value: &str) -> std::result::Result<f64, String> {
-    match value.parse::<f64>() {
-        Ok(tolerance) if tolerance.is_finite() && tolerance >= 0.0 => Ok(tolerance),
-        _ => Err("must be a finite, non-negative number of meters".to_owned()),
-    }
+    shapefiles: Option<PathBuf>,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, Commands, VegetationLayers, DEFAULT_OCAD_SIMPLIFY_TOLERANCE};
+    use super::{Args, Commands};
+    use crate::pipeline::options::{
+        BatchOptions, RenderArgs, UndergrowthMode, VegetationLayers,
+        DEFAULT_OCAD_SIMPLIFY_TOLERANCE,
+    };
     use clap::Parser;
-    use std::path::PathBuf;
+    use std::{num::NonZeroUsize, path::PathBuf};
 
     fn parsed_config(command: &str, option: &str) -> Option<PathBuf> {
         let args = Args::try_parse_from(["cassini", command, "input", option, "custom.json"])
@@ -290,7 +201,7 @@ mod tests {
         match args.command {
             Commands::Lidar { config, .. }
             | Commands::Render { config, .. }
-            | Commands::Batch { config, .. } => config,
+            | Commands::Batch { config, .. } => config.config,
             _ => panic!("unexpected command"),
         }
     }
@@ -344,9 +255,10 @@ mod tests {
                 .into_iter()
                 .chain(options.iter().copied());
             match Args::try_parse_from(args).unwrap().command {
-                Commands::Lidar { vegetation, .. }
-                | Commands::Process { vegetation, .. }
-                | Commands::Batch { vegetation, .. } => vegetation.vegetation_layers,
+                Commands::Lidar { vegetation, .. } | Commands::Process { vegetation, .. } => {
+                    vegetation.vegetation_layers
+                }
+                Commands::Batch { options, .. } => options.vegetation.vegetation_layers,
                 _ => panic!("unexpected command"),
             }
         };
@@ -458,5 +370,53 @@ mod tests {
         for command in ["process", "render", "batch"] {
             assert!(Args::try_parse_from(["cassini", command, "input", "--lossy"]).is_err());
         }
+    }
+
+    fn parsed_batch(args: &[std::ffi::OsString]) -> (PathBuf, PathBuf, BatchOptions) {
+        let args = ["cassini".into(), "batch".into()]
+            .into_iter()
+            .chain(args.iter().cloned());
+        match Args::try_parse_from(args).unwrap().command {
+            Commands::Batch {
+                input_dir,
+                output_dir,
+                options,
+                ..
+            } => (input_dir, output_dir, options),
+            _ => panic!("unexpected command"),
+        }
+    }
+
+    #[test]
+    fn batch_options_default_to_the_shared_defaults() {
+        assert_eq!(
+            parsed_batch(&[]),
+            (
+                PathBuf::from("in"),
+                PathBuf::from("out"),
+                BatchOptions::default()
+            )
+        );
+    }
+
+    #[test]
+    fn the_batch_arguments_of_the_web_interface_parse_back_to_its_options() {
+        let mut options = BatchOptions::default();
+        assert!(options.to_args().is_empty());
+        options.threads = NonZeroUsize::new(6).unwrap();
+        options.vegetation.vegetation_layers = VegetationLayers::LidarClass;
+        options.render = RenderArgs {
+            skip_vector: true,
+            skip_520: true,
+            undergrowth: UndergrowthMode::Symbol409,
+        };
+        options.ocad.ocad = true;
+        options.ocad.ocad_template = Some(PathBuf::from("-symbols.ocd"));
+        options.ocad.ocad_simplify = 0.1;
+        let args: Vec<std::ffi::OsString> = ["input".into()]
+            .into_iter()
+            .chain(options.to_args())
+            .collect();
+        assert_eq!(parsed_batch(&args).2, options);
     }
 }

@@ -7,19 +7,13 @@ use crate::{
     raster::fill_nodata::{fill_nodata, DEFAULT_MAX_SEARCH_DISTANCE},
     raster::grid::{Compression, Grid, GridExtent},
     raster::mosaic::{buffered_extent, mosaic_with_buffer},
-    tile::Tile,
+    tile::{Artifact, Tile},
 };
 use log::info;
 use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
-
-/// The name of the filled DEM of the buffered tile, in the tile's render
-/// directory. The LiDAR stage of `process` and `batch` writes it, and the
-/// `render` command from the neighbours it is given. The render step reads
-/// it.
-pub const DEM_WITH_BUFFER_FILE_NAME: &str = "dem_with_buffer.tif";
 
 /// Writes the filled DEM of the buffered tile (`dem_with_buffer.tif`): the
 /// `dem.tif` rasters of the tile and its neighbours, mosaicked and filled.
@@ -30,7 +24,7 @@ pub fn create_dem_with_buffer(tile: &Tile, neighbor_tiles: &[PathBuf]) -> Result
     let start = Instant::now();
 
     let mut dem_with_buffer =
-        mosaic_with_buffer::<f32>(tile, neighbor_tiles, "dem", DEM_BLOCK_SIZE)?;
+        mosaic_with_buffer::<f32>(tile, neighbor_tiles, Artifact::Dem, DEM_BLOCK_SIZE)?;
     fill_dem_with_buffer(&mut dem_with_buffer, &TileId::from(tile));
     write_dem_with_buffer(&tile.render_dir_path, &dem_with_buffer)?;
 
@@ -47,7 +41,10 @@ pub fn create_dem_with_buffer(tile: &Tile, neighbor_tiles: &[PathBuf]) -> Result
 /// Writes `dem_with_buffer`, the filled DEM of a buffered tile, to
 /// `dem_with_buffer.tif` in `dir_path`.
 pub fn write_dem_with_buffer(dir_path: &Path, dem_with_buffer: &Grid<f32>) -> Result<()> {
-    dem_with_buffer.write_geotiff(&dir_path.join(DEM_WITH_BUFFER_FILE_NAME), Compression::None)
+    dem_with_buffer.write_geotiff(
+        &dir_path.join(Artifact::DemWithBuffer.file_name()),
+        Compression::None,
+    )
 }
 
 /// Fills the holes of the buffered DEM of `tile`.
@@ -89,7 +86,7 @@ pub fn check_dem_with_buffer(tile: &Tile) -> Result<()> {
 }
 
 fn existing_dem_with_buffer_path(tile: &Tile) -> Result<PathBuf> {
-    let path = tile.render_dir_path.join(DEM_WITH_BUFFER_FILE_NAME);
+    let path = tile.artifacts().dem_with_buffer();
     if !path.exists() {
         return Err(CassiniError::InvalidArtifact {
             path,

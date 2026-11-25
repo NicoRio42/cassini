@@ -26,7 +26,6 @@ use crate::{
     config::Config,
     constants::{BUFFER, DEM_BLOCK_SIZE},
     error::{CassiniError, Result},
-    lidar::dem_with_buffer::DEM_WITH_BUFFER_FILE_NAME,
     map::features::{AreaSymbol, Extent, LineSymbol, MapFeature, PointSymbol},
     map::style::{CLIFF_THICKNESS_1, CLIFF_THICKNESS_2},
     map::trace::{simplify_line, simplify_ring, FeatureSink, PinnedLines, Tracer, SLIVER_AREA},
@@ -127,15 +126,10 @@ pub fn get_cliff_features(
         max_y: tile.max_y as f64,
     };
     let grid = Window::around(&tile_extent);
-    let slopes = read_window(
-        slopes,
-        &tile.render_dir_path.join("slopes.tif"),
-        &tile_extent,
-        grid,
-    )?;
+    let slopes = read_window(slopes, &tile.artifacts().slopes(), &tile_extent, grid)?;
     let dem = read_window(
         dem_with_buffer,
-        &tile.render_dir_path.join(DEM_WITH_BUFFER_FILE_NAME),
+        &tile.artifacts().dem_with_buffer(),
         &tile_extent,
         grid,
     )?;

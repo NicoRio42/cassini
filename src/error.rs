@@ -52,6 +52,13 @@ pub enum CassiniError {
     #[error("request to `{url}` returned HTTP status {status}")]
     HttpStatus { url: String, status: u16 },
 
+    #[error("the download of `{url}` ended after {received} of its {expected} bytes")]
+    IncompleteDownload {
+        url: String,
+        received: u64,
+        expected: u64,
+    },
+
     #[error("{context}")]
     Operation {
         context: String,
@@ -82,6 +89,17 @@ impl CassiniError {
             context: context.into(),
             source: Box::new(source),
         }
+    }
+
+    /// The error and its causes on one line.
+    pub fn with_causes(&self) -> String {
+        let mut message = self.to_string();
+        let mut source = StdError::source(self);
+        while let Some(cause) = source {
+            message.push_str(&format!(": {cause}"));
+            source = cause.source();
+        }
+        message
     }
 
     pub fn tile_suffix(tile: Option<TileId>) -> String {

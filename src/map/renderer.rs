@@ -1,8 +1,5 @@
 use log::info;
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::{path::PathBuf, time::Instant};
 
 use crate::{
     error::Result,
@@ -56,23 +53,17 @@ pub struct MapRenderer {
 type PixelArea = (Vec<(f32, f32)>, Vec<Vec<(f32, f32)>>);
 
 impl MapRenderer {
-    pub fn new(
-        transform: RenderTransform,
-        vegetation_path: &Path,
-        undergrowth_path: &Path,
-        contours_path: &Path,
-        cliffs_path: &Path,
-    ) -> Result<MapRenderer> {
+    pub fn new(transform: RenderTransform, layers: &RasterLayers) -> Result<MapRenderer> {
         let image_width = transform.width();
         let image_height = transform.height();
-        let undergrowth_img = if undergrowth_path.is_file() {
-            Some(Canvas::load_from(undergrowth_path)?)
+        let undergrowth_img = if layers.undergrowth.is_file() {
+            Some(Canvas::load_from(&layers.undergrowth)?)
         } else {
             None
         };
 
         Ok(MapRenderer {
-            vegetation_img: Canvas::load_from(vegetation_path)?,
+            vegetation_img: Canvas::load_from(&layers.vegetation)?,
             undergrowth_img,
             olive_green_img: Canvas::new(image_width as i32, image_height as i32)?,
             light_brown_img: Canvas::new(image_width as i32, image_height as i32)?,
@@ -82,9 +73,9 @@ impl MapRenderer {
             light_brown_road_infill_img: Canvas::new(image_width as i32, image_height as i32)?,
             black_tunnel_road_outlines_img: Canvas::new(image_width as i32, image_height as i32)?,
             gray_img: Canvas::new(image_width as i32, image_height as i32)?,
-            contours_img: Canvas::load_from(contours_path)?,
+            contours_img: Canvas::load_from(&layers.contours)?,
             blue_lines_and_points_img: Canvas::new(image_width as i32, image_height as i32)?,
-            cliffs_img: Canvas::load_from(cliffs_path)?,
+            cliffs_img: Canvas::load_from(&layers.cliffs)?,
             black_img: Canvas::new(image_width as i32, image_height as i32)?,
             transform,
         })
@@ -573,24 +564,37 @@ impl MapRenderer {
     }
 }
 
+/// The raster layers of a tile that [`MapRenderer`] draws the vector
+/// features over.
+pub struct RasterLayers {
+    pub vegetation: PathBuf,
+    /// Drawn only if the file exists, in the 409 undergrowth mode.
+    pub undergrowth: PathBuf,
+    pub contours: PathBuf,
+    pub cliffs: PathBuf,
+}
+
+impl RasterLayers {
+    /// The layers the render step wrote for `tile`.
+    pub fn of(tile: &Tile) -> Self {
+        let artifacts = tile.artifacts();
+        Self {
+            vegetation: artifacts.vegetation_png(),
+            undergrowth: artifacts.undergrowth_png(),
+            contours: artifacts.contours_png(),
+            cliffs: artifacts.cliffs_png(),
+        }
+    }
+}
+
 /// Draws `features` over the raster layers of the tile, to `full-map.png`.
 pub fn render_map_with_osm_vector_shapes(
     tile: &Tile,
     transform: &RenderTransform,
-    vegetation_path: &Path,
-    undergrowth_path: &Path,
-    contours_path: &Path,
-    cliffs_path: &Path,
     features: &[MapFeature],
 ) -> Result<()> {
     let start = Instant::now();
-    let mut map_renderer = MapRenderer::new(
-        *transform,
-        vegetation_path,
-        undergrowth_path,
-        contours_path,
-        cliffs_path,
-    )?;
+    let mut map_renderer = MapRenderer::new(*transform, &RasterLayers::of(tile))?;
 
     for feature in features {
         map_renderer = match feature {
@@ -659,7 +663,7 @@ pub fn render_map_with_osm_vector_shapes(
         };
     }
 
-    map_renderer.save_as(tile.render_dir_path.join("full-map.png"))?;
+    map_renderer.save_as(tile.artifacts().full_map_png())?;
     let duration = start.elapsed();
 
     info!("Tile {}. Vectors rendered in {:.1?}", tile, duration);

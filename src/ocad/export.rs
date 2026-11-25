@@ -22,13 +22,8 @@ use std::{
     time::Instant,
 };
 
-/// The OCAD export of a single tile, in its render directory.
-pub const TILE_OCD_FILE_NAME: &str = "full-map.ocd";
 /// The OCAD export of a batch, in the output directory.
 pub const MERGED_OCD_FILE_NAME: &str = "merged-map.ocd";
-/// The objects of a tile of a batch that merging leaves unchanged, in its
-/// render directory until the merged OCAD file is written.
-pub const SPILLED_OBJECTS_FILE_NAME: &str = "ocad-objects.bin";
 
 fn get_point_symbol_number(symbol: PointSymbol) -> i32 {
     match symbol {
@@ -152,7 +147,7 @@ pub fn write_ocd_file(tile: &Tile, template: &OcdTemplate, features: &[MapFeatur
         template.georeferencing((tile.min_x + tile.max_x) / 2, (tile.min_y + tile.max_y) / 2);
     let objects = get_tile_objects(tile, &georeferencing, features)?.objects;
 
-    let ocd_path = tile.render_dir_path.join(TILE_OCD_FILE_NAME);
+    let ocd_path = tile.artifacts().full_map_ocd();
     template.write_file(&ocd_path, &georeferencing, objects.iter().map(Ok))?;
 
     let duration = start.elapsed();
@@ -231,7 +226,7 @@ pub fn prepare_tile_for_merge(
     let mut tile_objects = get_tile_objects(tile, georeferencing, features)?;
     let interior = take_interior_objects(&mut tile_objects);
 
-    let path = tile.render_dir_path.join(SPILLED_OBJECTS_FILE_NAME);
+    let path = tile.artifacts().ocad_objects();
     let file = File::create(&path).context(format!("could not create `{}`", path.display()))?;
     let mut out = BufWriter::new(file);
     for object in &interior {
@@ -264,7 +259,7 @@ pub fn write_merged_ocd_file<'a>(
 
     let spilled_paths: Vec<PathBuf> = tiles
         .into_iter()
-        .map(|tile| tile.render_dir_path.join(SPILLED_OBJECTS_FILE_NAME))
+        .map(|tile| tile.artifacts().ocad_objects())
         .collect();
     let ocd_path = output_dir.join(MERGED_OCD_FILE_NAME);
     let mut count = 0;
@@ -790,11 +785,9 @@ mod tests {
         .unwrap();
 
         let bytes = std::fs::read(output_dir.join(MERGED_OCD_FILE_NAME)).unwrap();
-        let spilled_files_left = tiles.iter().any(|tile| {
-            tile.render_dir_path
-                .join(SPILLED_OBJECTS_FILE_NAME)
-                .exists()
-        });
+        let spilled_files_left = tiles
+            .iter()
+            .any(|tile| tile.artifacts().ocad_objects().exists());
         std::fs::remove_dir_all(&output_dir).unwrap();
 
         let mut point_counts: Vec<usize> = crate::ocad::ocd::tests::read_objects(&bytes)

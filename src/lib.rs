@@ -3,6 +3,14 @@
 //! The `cassini` binary only parses the command line and runs
 //! [`cli::run`]. The other public modules are those the development tools in
 //! `examples/` use.
+//!
+//! The modules depend on each other in one direction, checked by the tests
+//! of `dependency_rules.rs`: the foundation (`error`, `config`, `tile`,
+//! `constants`, `files`, `geo`, `raster`, `formats`, `net`), the LiDAR stage
+//! (`lidar`), the map symbols (`map::features`, `map::style`, `map::trace`),
+//! the layers (`contours`, `cliffs`, `vegetation`, `vectors`), the outputs
+//! (`map::renderer`, `map::canvas`, `ocad`), the `pipeline`, and the
+//! applications (`cli`, `ui`, `update`).
 
 pub mod cli;
 pub mod error;
@@ -25,3 +33,6 @@ pub(crate) mod ui;
 pub(crate) mod update;
 pub(crate) mod vectors;
 pub(crate) mod vegetation;
+
+#[cfg(test)]
+mod dependency_rules;

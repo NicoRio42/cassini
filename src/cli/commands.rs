@@ -1,22 +1,19 @@
 //! The dispatch of the commands.
 
-use super::{Args, Commands, VegetationArgs};
+use super::{Args, Commands, ConfigArgs, ShapefilesArgs};
 use crate::{
-    config::default_config,
-    error::{CassiniError, Result},
-    pipeline::render::RenderOptions,
+    config::{default_config, get_config},
+    error::Result,
+    pipeline::batch::{batch, BatchRequest, LidarStage},
+    pipeline::options::{BatchOptions, RenderOptions, VegetationArgs},
     pipeline::steps::{
-        batch_process_tiles, load_ocad_options, process_single_tile,
-        process_single_tile_lidar_step, process_single_tile_render_step,
+        process_single_tile, process_single_tile_lidar_step, process_single_tile_render_step,
+        LidarRequest, ProcessRequest, RenderRequest,
     },
     ui, update,
 };
 use log::info;
-use std::{
-    num::NonZeroUsize,
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::time::Instant;
 
 /// Runs the command of `args`.
 pub fn run(args: Args) -> Result<()> {
@@ -47,38 +44,21 @@ pub fn run(args: Args) -> Result<()> {
             file_path,
             dem,
             vegetation: VegetationArgs { vegetation_layers },
-            output_dir: maybe_output_dir,
-            skip_vector,
-            skip_520,
-            shapefiles,
-            undergrowth,
+            output_dir,
+            shapefiles: ShapefilesArgs { shapefiles },
+            render,
             ocad,
         } => {
             info!("Tile processing");
             let start = Instant::now();
 
-            let options = RenderOptions {
-                skip_vector,
-                skip_520,
-                undergrowth_mode: undergrowth,
-                shapefiles_dir: shapefiles.map(PathBuf::from),
-                ocad: load_ocad_options(
-                    ocad.ocad,
-                    ocad.ocad_template.as_deref(),
-                    ocad.ocad_simplify,
-                )?,
-            };
-
-            let output_dir = maybe_output_dir.unwrap_or("tile".to_owned());
-            let laz_path = Path::new(&file_path).to_path_buf();
-            let dir_path = Path::new(&output_dir).to_path_buf();
-            process_single_tile(
-                &laz_path,
-                dem.as_deref(),
+            process_single_tile(&ProcessRequest {
+                laz_path: file_path,
+                dem_path: dem,
                 vegetation_layers,
-                &dir_path,
-                options,
-            )?;
+                output_dir,
+                options: RenderOptions::new(&render, shapefiles, &ocad)?,
+            })?;
 
             let duration = start.elapsed();
             info!("Tile generated in {:.1?}", duration);
@@ -88,22 +68,19 @@ pub fn run(args: Args) -> Result<()> {
             file_path,
             dem,
             vegetation: VegetationArgs { vegetation_layers },
-            output_dir: maybe_output_dir,
-            config,
+            output_dir,
+            config: ConfigArgs { config },
         } => {
             info!("LiDAR processing");
             let start = Instant::now();
 
-            let output_dir = maybe_output_dir.unwrap_or("lidar".to_owned());
-            let laz_path = Path::new(&file_path).to_path_buf();
-            let dir_path = Path::new(&output_dir).to_path_buf();
-            process_single_tile_lidar_step(
-                &laz_path,
-                dem.as_deref(),
+            process_single_tile_lidar_step(&LidarRequest {
+                laz_path: file_path,
+                dem_path: dem,
                 vegetation_layers,
-                &dir_path,
-                config.as_deref(),
-            )?;
+                output_dir,
+                config_path: config,
+            })?;
 
             let duration = start.elapsed();
             info!("LiDAR file processed in {:.1?}", duration);
@@ -111,100 +88,57 @@ pub fn run(args: Args) -> Result<()> {
 
         Commands::Render {
             input_dir,
-            config,
-            output_dir: maybe_output_dir,
+            config: ConfigArgs { config },
+            output_dir,
             neighbors,
-            skip_vector,
-            skip_520,
-            shapefiles,
-            undergrowth,
+            shapefiles: ShapefilesArgs { shapefiles },
+            render,
             ocad,
         } => {
             info!("Map rendering");
             let start = Instant::now();
 
-            let options = RenderOptions {
-                skip_vector,
-                skip_520,
-                undergrowth_mode: undergrowth,
-                shapefiles_dir: shapefiles.map(PathBuf::from),
-                ocad: load_ocad_options(
-                    ocad.ocad,
-                    ocad.ocad_template.as_deref(),
-                    ocad.ocad_simplify,
-                )?,
-            };
-
-            let output_dir = maybe_output_dir.unwrap_or("tile".to_owned());
-            let input_dir_path = Path::new(&input_dir).to_path_buf();
-            let output_dir_path = Path::new(&output_dir).to_path_buf();
-
-            let mut neighbor_tiles: Vec<PathBuf> = vec![];
-
-            for neighbor in neighbors {
-                let neighbor_path = Path::new(&neighbor).to_path_buf();
-
-                if !neighbor_path.exists() {
-                    return Err(CassiniError::InvalidInput {
-                        message: format!("neighbor directory `{neighbor}` does not exist"),
-                    });
-                }
-
-                neighbor_tiles.push(neighbor_path);
-            }
-
-            process_single_tile_render_step(
-                &input_dir_path,
-                &output_dir_path,
-                neighbor_tiles,
-                options,
-                config.as_deref(),
-            )?;
+            process_single_tile_render_step(&RenderRequest {
+                input_dir,
+                output_dir,
+                neighbors,
+                options: RenderOptions::new(&render, shapefiles, &ocad)?,
+                config_path: config,
+            })?;
 
             let duration = start.elapsed();
             info!("Map rendered in {:.1?}", duration);
         }
 
         Commands::Batch {
-            input_dir: maybe_input_dir,
-            config,
-            output_dir: maybe_output_dir,
-            threads: maybe_threads,
-            skip_lidar,
-            vegetation: VegetationArgs { vegetation_layers },
-            skip_vector,
-            skip_520,
-            undergrowth,
-            ocad,
+            input_dir,
+            config: ConfigArgs { config },
+            output_dir,
+            options:
+                BatchOptions {
+                    threads,
+                    skip_lidar,
+                    vegetation: VegetationArgs { vegetation_layers },
+                    render,
+                    ocad,
+                },
         } => {
             info!("Batch processing");
             let start = Instant::now();
 
-            let options = RenderOptions {
-                skip_vector,
-                skip_520,
-                undergrowth_mode: undergrowth,
-                shapefiles_dir: None,
-                ocad: load_ocad_options(
-                    ocad.ocad,
-                    ocad.ocad_template.as_deref(),
-                    ocad.ocad_simplify,
-                )?,
-            };
-
-            let input_dir = maybe_input_dir.unwrap_or("in".to_owned());
-            let output_dir = maybe_output_dir.unwrap_or("out".to_owned());
-            let threads = maybe_threads.map(NonZeroUsize::get).unwrap_or(3);
-
-            batch_process_tiles(
-                &input_dir,
-                &output_dir,
+            let options = RenderOptions::new(&render, None, &ocad)?;
+            batch(BatchRequest {
+                input_dir,
+                output_dir,
                 threads,
-                skip_lidar,
-                vegetation_layers,
+                lidar_stage: if skip_lidar {
+                    LidarStage::Reuse
+                } else {
+                    LidarStage::Run(vegetation_layers)
+                },
                 options,
-                config.as_deref(),
-            )?;
+                config: get_config(config.as_deref())?,
+            })?;
 
             let duration = start.elapsed();
             info!("Tiles generated in {:.1?}", duration);

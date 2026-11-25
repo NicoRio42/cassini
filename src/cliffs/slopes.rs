@@ -18,7 +18,7 @@ pub fn create_slopes(tile: &Tile, dem_with_buffer: &Grid<f32>) -> Result<()> {
 
     let start = Instant::now();
 
-    let slopes_path = tile.render_dir_path.join("slopes.tif");
+    let slopes_path = tile.artifacts().slopes();
 
     slopes_in_degrees(dem_with_buffer).write_geotiff(&slopes_path, Compression::None)?;
 
