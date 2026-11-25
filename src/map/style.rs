@@ -1,11 +1,6 @@
-use image::Rgba;
+//! The colours and the widths of the map symbols, in millimetres on the map.
 
-/// The DEM cell size, in metres.
-pub const DEM_BLOCK_SIZE: f64 = 0.5;
-/// The vegetation density cell size, in metres.
-pub const VEGETATION_BLOCK_SIZE: f64 = 1.0;
-pub const BUFFER: usize = 200;
-pub const COASTLINE_EDGE_BUFFER: f32 = 10.; // Should be lower than osm download buffer
+use image::Rgba;
 
 pub const WHITE: Rgba<u8> = Rgba([255, 255, 255, 255]);
 pub const TRANSPARENT: Rgba<u8> = Rgba([255, 255, 255, 0]);
@@ -62,5 +57,3 @@ pub const RAILWAY_DASH_INTERVAL_LENGTH: f32 = 1.;
 pub const POWERLINE_WIDTH: f32 = 0.14;
 pub const _MAJOR_POWERLINE_INNER_WIDTH: f32 = 0.4;
 pub const _MAJOR_POWERLINE_OUTER_WIDTH: f32 = 0.68;
-
-pub const MAX_MERGED_PIXEL_WIDTH_AND_HEIGHT: i64 = 15_000;

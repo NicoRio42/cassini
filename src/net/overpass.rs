@@ -10,9 +10,9 @@ use std::{
 };
 
 use crate::{
+    constants::BUFFER,
     error::{CassiniError, Result, ResultContext, TileId},
     geo::projection::lambert93_to_wgs84,
-    map::style::BUFFER,
 };
 
 const OVERPASS_API_URL: &str = "https://overpass-api.de/api/interpreter";

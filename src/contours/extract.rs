@@ -1,9 +1,9 @@
 //! The contours extracted from the filled DEM of the buffered tile.
 
 use crate::{
+    constants::DEM_BLOCK_SIZE,
     contours::shapefile::write_contour_shapefile,
     error::{Result, ResultContext},
-    map::style::DEM_BLOCK_SIZE,
     raster::{
         grid::{Compression, Grid},
         marching_squares::{contour_lines, ContourLine},

@@ -20,8 +20,8 @@ use log::{info, warn};
 use std::path::Path;
 
 use crate::{
+    constants::DEM_BLOCK_SIZE,
     error::{CassiniError, Result, TileId},
-    map::style::DEM_BLOCK_SIZE,
     raster::grid::Grid,
 };
 

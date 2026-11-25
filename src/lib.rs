@@ -12,6 +12,7 @@ pub mod raster;
 
 pub(crate) mod cliffs;
 pub(crate) mod config;
+pub(crate) mod constants;
 pub(crate) mod contours;
 pub(crate) mod files;
 pub(crate) mod lidar;

@@ -6,9 +6,10 @@ use crate::{
     error::{CassiniError, Result, ResultContext},
     geo::transform::{PixelGrid, PixelRect, RenderTransform},
     map::canvas::Canvas,
-    map::style::MAX_MERGED_PIXEL_WIDTH_AND_HEIGHT,
     tile::TileWithNeighbors,
 };
+
+pub const MAX_MERGED_PIXEL_WIDTH_AND_HEIGHT: i64 = 15_000;
 
 pub fn merge_maps(
     output_dir: &str,

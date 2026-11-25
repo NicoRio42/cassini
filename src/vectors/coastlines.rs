@@ -2,12 +2,13 @@ use crate::{
     error::{CassiniError, Result},
     geo::geometry::{does_polyline_intersect_tile, does_segment_intersect_tile},
     map::features::is_point_in_ring,
-    map::style::COASTLINE_EDGE_BUFFER,
 };
 use shapefile::{
     record::{polygon::GenericPolygon, polyline::GenericPolyline},
     Point, PolygonRing,
 };
+
+pub const COASTLINE_EDGE_BUFFER: f32 = 10.; // Should be lower than osm download buffer
 
 type Linestring = Vec<(f32, f32)>;
 
