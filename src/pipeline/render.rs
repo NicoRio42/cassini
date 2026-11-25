@@ -1,4 +1,6 @@
+use crate::cliffs::slopes::create_slopes;
 use crate::config::Config;
+use crate::contours::extract::create_raw_contours;
 use crate::contours::generate_contours_with_pullautin_algorithme;
 use crate::error::{CassiniError, Result, ResultContext, TileId};
 use crate::files::{remove_artifacts, remove_shapefile_artifacts};
@@ -15,7 +17,7 @@ use crate::vegetation::areas::get_vegetation_features;
 use crate::{
     cliffs::features::get_cliff_features,
     cliffs::raster::render_cliffs,
-    lidar::dem_with_buffer::{create_contours_and_slopes, read_dem_with_buffer},
+    lidar::dem_with_buffer::read_dem_with_buffer,
     tile::Tile,
     vegetation::{render_vegetation, UndergrowthMode},
 };
@@ -90,7 +92,8 @@ pub fn render_tile_map(
     drop(vegetation_rasters);
 
     let dem_with_buffer = read_dem_with_buffer(&tile)?;
-    let raw_contours = create_contours_and_slopes(&tile, &dem_with_buffer)?;
+    let raw_contours = create_raw_contours(&tile, &dem_with_buffer)?;
+    create_slopes(&tile, &dem_with_buffer)?;
     let slopes = Grid::<f32>::read_geotiff(&tile.render_dir_path.join("slopes.tif"))?;
     render_cliffs(&tile, &slopes, &transform, config)?;
     let cliff_features = match &options.ocad {
