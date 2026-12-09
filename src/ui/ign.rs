@@ -5,11 +5,11 @@ use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    download::USER_AGENT_VALUE,
     error::{CassiniError, Result, ResultContext},
-    projection::{lambert93_to_wgs84, wgs84_to_lambert93},
+    geo::projection::{lambert93_to_wgs84, wgs84_to_lambert93},
+    net::http,
 };
-use reqwest::{header::USER_AGENT, Url};
+use reqwest::Url;
 
 const WFS_URL: &str = "https://data.geopf.fr/wfs/wfs";
 const WFS_LAYER: &str = "IGNF_LIDAR-HD_METADONNEE:metadata";
@@ -197,17 +197,9 @@ fn fetch_tiles_in_bbox(
         .context("could not build the tile index URL")?;
         let response = client
             .get(url)
-            .header(USER_AGENT, USER_AGENT_VALUE)
             .send()
             .context("could not query IGN's LiDAR HD tile index")?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(CassiniError::HttpStatus {
-                url: WFS_URL.to_owned(),
-                status: status.as_u16(),
-            });
-        }
-        let body = response
+        let body = http::check_status(response, WFS_URL)?
             .bytes()
             .context("could not read IGN's LiDAR HD tile index")?;
         let collection: FeatureCollection =

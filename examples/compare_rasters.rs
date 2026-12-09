@@ -10,7 +10,7 @@
 //! window. Exits with status 1 if any compared cell differs, or if the stored
 //! types, the nodata values or, without `--crop`, the extents differ.
 
-use cassini::grid::{Grid, SampleType};
+use cassini::raster::grid::{Grid, SampleType};
 use clap::Parser;
 use image::{Rgb, RgbImage};
 use std::{path::PathBuf, process::ExitCode};

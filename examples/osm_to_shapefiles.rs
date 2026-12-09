@@ -5,7 +5,7 @@
 //! cargo run --release --example osm_to_shapefiles -- tile.osm output_dir
 //! ```
 
-use cassini::osm_import::convert_osm_file_to_shapefiles;
+use cassini::formats::osm::convert_osm_file_to_shapefiles;
 use clap::Parser;
 use std::{path::PathBuf, process::ExitCode, time::Instant};
 

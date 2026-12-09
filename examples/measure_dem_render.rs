@@ -20,7 +20,7 @@
 //! for both with the relative change, and contour levels whose length changes
 //! by more than `--level-threshold` percent are listed.
 
-use cassini::grid::Grid;
+use cassini::raster::grid::Grid;
 use clap::Parser;
 use shapefile::{dbase::FieldValue, Shape};
 use std::{

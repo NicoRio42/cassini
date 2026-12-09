@@ -8,14 +8,14 @@ Cassini should ship as a single self-contained binary for Linux, macOS and Windo
 
 | Call | Where | Replaced in |
 |---|---|---|
-| `pdal pipeline` (ground DEM, height above ground, voxel thinning, vegetation counts) | [lidar.rs](../../src/lidar.rs) | Step 4 |
-| `gdalbuildvrt` + `gdal_translate -projwin` (stitch neighbour tiles, crop with buffer) | [buffer.rs](../../src/buffer.rs) | Step 2 |
-| `gdal_translate -tr 2 -r average` (2 m DEM) | [dem.rs](../../src/dem.rs) | Step 2 |
-| `gdaldem slope` | [dem.rs](../../src/dem.rs) | Step 2 |
-| `cs2cs` from PROJ (Lambert‑93 → WGS84 for the Overpass bbox) | [download.rs](../../src/download.rs) | Step 2 |
-| `gdal_fillnodata` (fill DEM holes) | [dem.rs](../../src/dem.rs) | Step 3 |
-| `gdal_contour -i 2.5` (raw contours shapefile) | [dem.rs](../../src/dem.rs) | Step 3 |
-| `ogr2ogr` (OSM XML → `multipolygons.shp` and `lines.shp` in EPSG:2154) | [render.rs](../../src/render.rs) | Step 5 |
+| `pdal pipeline` (ground DEM, height above ground, voxel thinning, vegetation counts) | [lidar.rs](../../src/lidar/mod.rs) | Step 4 |
+| `gdalbuildvrt` + `gdal_translate -projwin` (stitch neighbour tiles, crop with buffer) | [buffer.rs](../../src/raster/mosaic.rs) | Step 2 |
+| `gdal_translate -tr 2 -r average` (2 m DEM) | [dem.rs](../../src/contours/extract.rs) | Step 2 |
+| `gdaldem slope` | [dem.rs](../../src/cliffs/slopes.rs) | Step 2 |
+| `cs2cs` from PROJ (Lambert‑93 → WGS84 for the Overpass bbox) | [download.rs](../../src/net/overpass.rs) | Step 2 |
+| `gdal_fillnodata` (fill DEM holes) | [dem.rs](../../src/lidar/dem_with_buffer.rs) | Step 3 |
+| `gdal_contour -i 2.5` (raw contours shapefile) | [dem.rs](../../src/contours/extract.rs) | Step 3 |
+| `ogr2ogr` (OSM XML → `multipolygons.shp` and `lines.shp` in EPSG:2154) | [render.rs](../../src/pipeline/render.rs) | Step 5 |
 
 We are replacing these with plain Rust rather than embedding GDAL through the `gdal` crate. Cassini uses only a small part of GDAL, almost entirely on rasters that share an aligned integer grid. A bundled GDAL build would need a C/C++ toolchain on every CI target and would have to ship PROJ's `proj.db` next to the binary. Call sites would also need rewriting against the C API, since `gdal_fillnodata` is a Python script.
 
@@ -65,11 +65,11 @@ Checked with `gdalinfo` on `out-poussebout/907000_6454000_908000_6455000`:
 | `slopes.tif` | 2800×2800 | 0.5 m | Float32 | -9999 | none |
 | `contours-raw/contours-raw.shp` | 945 features | – | LineString, fields `ID` (Integer), `elev` (Real) | – | – |
 
-\* These outputs may predate the switch to `Float32` in [buffer.rs](../../src/buffer.rs) / [dem.rs](../../src/dem.rs). Read the current code, not these files, for the expected type.
+\* These outputs may predate the switch to `Float32` in [buffer.rs](../../src/raster/mosaic.rs) / [dem.rs](../../src/lidar/dem_with_buffer.rs). Read the current code, not these files, for the expected type.
 
 ### Known DEM extent bug
 
-In [lidar.rs](../../src/lidar.rs), the DEM `writers.gdal` stage has `"resolution": 1` but `width/height = (max - min) * 2`. As a result, `dem.tif` covers 2 km × 2 km from the tile's lower-left corner, and only the first quarter (the real tile) contains data. That is why `STATISTICS_VALID_PERCENT` is 20.84%, which equals 83.4% of the tile.
+In [lidar.rs](../../src/lidar/mod.rs), the DEM `writers.gdal` stage has `"resolution": 1` but `width/height = (max - min) * 2`. As a result, `dem.tif` covers 2 km × 2 km from the tile's lower-left corner, and only the first quarter (the real tile) contains data. That is why `STATISTICS_VALID_PERCENT` is 20.84%, which equals 83.4% of the tile.
 
 Nothing visible breaks, because the overhang is nodata and the buffer step crops it. The Rust rewrite (step 4) should write a **1 m DEM covering exactly the tile**. That should leave `dem_with_buffer.tif` unchanged.
 
@@ -108,8 +108,8 @@ Each step section states its acceptance threshold. "Exact" means bit-identical v
 
 **Tasks**
 
-1. **Upgrade `tiff` to 0.11.x** and adapt the existing decoders in [raster.rs](../../src/raster.rs), [vegetation.rs](../../src/vegetation.rs) and [pullautin_smooth_contours.rs](../../src/pullautin_smooth_contours.rs). `cargo test` must pass, and a `--skip-lidar` batch on a copy of `out-poussebout` must produce identical final images.
-2. **Add a georeferenced grid type** in a new `src/grid.rs` (or extend `raster.rs` if that reads better). For example, `Grid<T>`: `min_x`, `max_y`, `resolution`, `width`, `height`, `nodata`, row-major `Vec<T>` (row 0 at the top). It needs:
+1. **Upgrade `tiff` to 0.11.x** and adapt the existing decoders in [raster.rs](../../src/raster.rs), [vegetation.rs](../../src/vegetation/mod.rs) and [pullautin_smooth_contours.rs](../../src/contours/smooth.rs). `cargo test` must pass, and a `--skip-lidar` batch on a copy of `out-poussebout` must produce identical final images.
+2. **Add a georeferenced grid type** in a new `src/raster/grid.rs` (or extend `raster.rs` if that reads better). For example, `Grid<T>`: `min_x`, `max_y`, `resolution`, `width`, `height`, `nodata`, row-major `Vec<T>` (row 0 at the top). It needs:
    - `read_geotiff(path)` for `f32`, `f64` and `u8`. Read the GeoTIFF tags and `GdalNodata`, and convert other numeric types if needed.
    - `write_geotiff(path, compression)`, writing the tags listed in "Writing GeoTIFFs with the `tiff` crate".
    - Helpers to map between pixel and world coordinates (pixel centres at `min_x + (col + 0.5) * res`).
@@ -137,12 +137,12 @@ Each step section states its acceptance threshold. "Exact" means bit-identical v
 
 **Tasks**
 
-1. **Buffer mosaic and crop** in [buffer.rs](../../src/buffer.rs). Replace `gdalbuildvrt` + `gdal_translate -projwin … -tr … [-ot …]`:
+1. **Buffer mosaic and crop** in [buffer.rs](../../src/raster/mosaic.rs). Replace `gdalbuildvrt` + `gdal_translate -projwin … -tr … [-ot …]`:
    - Allocate the output grid for the buffered extent at the requested resolution, filled with nodata.
    - For each source tile (the tile itself, then its neighbours), sample with nearest neighbour at output pixel centres. A source nodata value must not overwrite valid data. This reproduces the VRT's transparent compositing.
    - The DEM is 1 m and resampled to 0.5 m here. Make sure the nearest-neighbour rounding matches GDAL at pixel edges, so the result is exact.
    - Keep writing `*_with_buffer.tif` files. Keeping things in memory is a later optimisation, outside this plan.
-2. **2 m DEM** in [dem.rs](../../src/dem.rs) (`gdal_translate -tr 2 -r average`):
+2. **2 m DEM** in [dem.rs](../../src/contours/extract.rs) (`gdal_translate -tr 2 -r average`):
    - Average of the 4×4 block of 0.5 m cells, ignoring nodata.
    - The output is nodata only if all 16 cells are nodata.
    - Check GDAL's exact behaviour (nodata handling and weighting at block edges) on the reference before deciding.
@@ -150,8 +150,8 @@ Each step section states its acceptance threshold. "Exact" means bit-identical v
    - Horn's method in degrees, scale 1.
    - GDAL's default edge behaviour: without `-compute_edges`, the border pixels and pixels with a nodata neighbour are nodata.
    - Output Float32, nodata -9999.
-4. **Coordinate conversion** in [download.rs](../../src/download.rs):
-   - Replace `cs2cs` with a small `src/projection.rs` providing `lambert93_to_wgs84(x, y)` and `wgs84_to_lambert93(lon, lat)`. The forward direction is needed in step 5.
+4. **Coordinate conversion** in [download.rs](../../src/net/overpass.rs):
+   - Replace `cs2cs` with a small `src/geo/projection.rs` providing `lambert93_to_wgs84(x, y)` and `wgs84_to_lambert93(lon, lat)`. The forward direction is needed in step 5.
    - Either use the `proj4rs` crate or implement the Lambert conformal conic formulas directly: GRS80, standard parallels 44°/49°, origin 46.5°N 3°E, false easting/northing 700000/6600000.
    - Treat RGF93 and WGS84 as the same datum, as `cs2cs` does with `+init=epsg:…`.
    - Unit-test against `cs2cs` values for a few points spread across France, to within 1e-8°.
@@ -177,7 +177,7 @@ Each step section states its acceptance threshold. "Exact" means bit-identical v
    - Use the `contour` crate (`ContourBuilder::lines`, already a dependency) with smoothing off.
    - Set the origin and step so vertices are on pixel centres, as in GDAL.
    - Levels at multiples of 2.5 m.
-   - Write `contours-raw/contours-raw.shp` with the same fields as today (`ID` Integer, `elev` Real) and an EPSG:2154 `.prj`, because [pullautin_smooth_contours.rs](../../src/pullautin_smooth_contours.rs) and [pullautin_contours_render.rs](../../src/pullautin_contours_render.rs) read it.
+   - Write `contours-raw/contours-raw.shp` with the same fields as today (`ID` Integer, `elev` Real) and an EPSG:2154 `.prj`, because [pullautin_smooth_contours.rs](../../src/contours/smooth.rs) and [pullautin_contours_render.rs](../../src/contours/formlines.rs) read it.
    - Check how those readers use the fields and line direction. GDAL keeps higher ground on a consistent side; if the readers depend on that, match it.
    - Handle nodata: GDAL uses the band's nodata value. After filling, only holes larger than the search distance remain.
 
@@ -192,7 +192,7 @@ Each step section states its acceptance threshold. "Exact" means bit-identical v
 
 ## Step 4 — LiDAR pipeline (PDAL replacement)
 
-**Goal:** remove PDAL. Implement the pipeline in [lidar.rs](../../src/lidar.rs) with the `las` crate.
+**Goal:** remove PDAL. Implement the pipeline in [lidar.rs](../../src/lidar/mod.rs) with the `las` crate.
 
 **Tasks**
 
@@ -208,7 +208,7 @@ Each step section states its acceptance threshold. "Exact" means bit-identical v
      - Classify non-ground points with height above ground in (0, 1] as low, (1, 4] as medium and (4, 30] as high.
      - Count points per 1 m cell into the three grids.
    - Write `low/medium/high_vegetation.tif` matching the reference: Byte, nodata 255, Deflate with horizontal predictor.
-     - Check what PDAL writes for cells with zero points (0 or nodata 255), and how [vegetation.rs](../../src/vegetation.rs) interprets it.
+     - Check what PDAL writes for cells with zero points (0 or nodata 255), and how [vegetation.rs](../../src/vegetation/mod.rs) interprets it.
      - Counts cannot exceed 255 after 0.5 m voxel thinning within these height bands, but saturate anyway.
 3. **Keep the output contract:**
    - The output directory cleanup that keeps the `.osm` file.
@@ -225,13 +225,13 @@ Each step section states its acceptance threshold. "Exact" means bit-identical v
 
 ## Step 5 — OSM import (ogr2ogr replacement)
 
-**Goal:** remove `ogr2ogr`. Convert the `.osm` file produced by [download.rs](../../src/download.rs) into the two shapefiles that [vectors.rs](../../src/vectors.rs) reads.
+**Goal:** remove `ogr2ogr`. Convert the `.osm` file produced by [download.rs](../../src/net/overpass.rs) into the two shapefiles that [vectors.rs](../../src/vectors/mod.rs) reads.
 
 **Tasks**
 
 1. **Find exactly what the consumers need.**
-   - [vectors.rs](../../src/vectors.rs) reads `shapes/multipolygons.shp` and `shapes/lines.shp`, and uses these fields: `natural`, `building`, `landuse`, `highway`, `waterway`, `itermittent` (sic), `seasonal`, `railway`, `aerialway`, `tunnel`, plus `other_tags`. `other_tags` is parsed for `power`, `natural` and `tunnel`, in OGR's `"key"=>"value",…` hstore format.
-   - Check [ocad_export.rs](../../src/ocad_export.rs) and any other readers too.
+   - [vectors.rs](../../src/vectors/mod.rs) reads `shapes/multipolygons.shp` and `shapes/lines.shp`, and uses these fields: `natural`, `building`, `landuse`, `highway`, `waterway`, `itermittent` (sic), `seasonal`, `railway`, `aerialway`, `tunnel`, plus `other_tags`. `other_tags` is parsed for `power`, `natural` and `tunnel`, in OGR's `"key"=>"value",…` hstore format.
+   - Check [ocad_export.rs](../../src/ocad/export.rs) and any other readers too.
    - Only these fields need reproducing, but keep the OGR column names and `other_tags` format so `vectors.rs` is untouched.
 2. **Parse the OSM XML** with `quick-xml`: nodes, ways and relations with tags.
 3. **Build the `lines` layer.** Reproduce OGR's OSM driver rules from its default `osmconf.ini`: which ways become lines and which closed ways become areas instead (the `closed_ways_are_polygons` tag list). Ways that are members of multipolygon relations are handled as in OGR.
@@ -258,7 +258,7 @@ Each step section states its acceptance threshold. "Exact" means bit-identical v
 
 1. **Remove dead code:**
    - Remove the external-command helpers in [process.rs](../../src/process.rs) and the related `CassiniError` variants in [error.rs](../../src/error.rs) if nothing uses them any more. Keep the error types other code still needs.
-   - Update the CLI `about` text in [main.rs](../../src/main.rs) that says GDAL and PDAL must be installed.
+   - Update the CLI `about` text in [main.rs](../../src/cli/mod.rs) that says GDAL and PDAL must be installed.
 2. **End-to-end check without external tools:** run full batches (LiDAR included) on every `in-*` dataset with `env PATH=/nonexistent ./target/release/cassini …`, so any leftover external call fails loudly.
    - Compare final renders against references: build references for the other datasets with `cassini-reference` and `--skip-lidar`, as in step 1.
    - Record total time per dataset compared with the reference binary.
@@ -284,7 +284,7 @@ Each step section states its acceptance threshold. "Exact" means bit-identical v
 **Tasks**
 
 1. **Dependency modernisation** that affects cross-platform builds:
-   - Upgrade `reqwest` from `=0.10.10` with `native-tls-vendored` to the current version with `rustls`. This removes vendored OpenSSL, which is the hardest part to build on Windows and macOS. Port the blocking calls in [download.rs](../../src/download.rs).
+   - Upgrade `reqwest` from `=0.10.10` with `native-tls-vendored` to the current version with `rustls`. This removes vendored OpenSSL, which is the hardest part to build on Windows and macOS. Port the blocking calls in [download.rs](../../src/net/overpass.rs).
    - Bump `skia-safe` only if the current version has no prebuilt binaries for a target. It is a large API jump (0.75 → 0.15x), so otherwise leave it.
 2. **Release workflows:**
    - The repo already has `.github/workflows/{linux,macos-amd64,macos-arm64,windows}-release.yml`. Either update them or replace them with one `dist` (cargo-dist) setup.
@@ -319,7 +319,7 @@ Each step section states its acceptance threshold. "Exact" means bit-identical v
    - For all tiles, in parallel: pass 1, `dem.tif`. In `lidar-class` mode the single step 4 pass also computes the vegetation rasters here.
    - For each tile with its neighbours: mosaic, buffer and fill the DEM, and write `dem_with_buffer.tif`. This is the first stage of today's render step, moved earlier.
    - For all tiles, in `height` mode: pass 2, the vegetation rasters, with heights from the tile's filled `dem_with_buffer.tif`.
-   - `render` reads `dem_with_buffer.tif` instead of rebuilding it. Split [dem.rs](../../src/dem.rs) into "prepare the filled DEM" and "2 m DEM, contours and slopes from it". `--skip-lidar` needs the file from a previous full run, with a clear error if it is missing.
+   - `render` reads `dem_with_buffer.tif` instead of rebuilding it. Split [dem.rs](../../src/contours/extract.rs) into "prepare the filled DEM" and "2 m DEM, contours and slopes from it". `--skip-lidar` needs the file from a previous full run, with a clear error if it is missing.
 3. **Single-tile commands** (`lidar`, `process`) have no neighbours: fill the tile's own DEM without a buffer and take heights from it. Cells near the tile edge can differ from a batch run; say so in the docs. `lidar` is only used by mapant-fr-worker, which will later switch to IGN's DEM.
 4. **`height` mode semantics:**
    - Voxel thinning first, on every point, as in step 4.
@@ -347,7 +347,7 @@ _Each session appends findings here: decisions, tolerances, measured parity, tim
 
 - **tiff 0.11.3:** the existing decoders compiled unchanged. The lockfile also bumps `weezl` 0.1.8 → 0.1.12 and adds `fax`, `zune-jpeg`. `image` 0.25 still pulls `tiff` 0.9.1 alongside; that is harmless. All 17 final PNGs (`*/full-map.png`, `*/vegetation.png`, `*/contours.png`, `*/cliffs.png`, `merged-map.png`) and all GDAL intermediates are byte-identical to the reference.
 - **`merged-map.ocd` is not deterministic:** two runs of the reference binary give different bytes (same size). Don't use it for parity; compare the PNGs.
-- **`src/grid.rs`:** `Grid<T>` for `f32`, `f64`, `u8` (trait `Sample`).
+- **`src/raster/grid.rs`:** `Grid<T>` for `f32`, `f64`, `u8` (trait `Sample`).
   - `read_geotiff` converts any integer or float band to `f32`/`f64` with `as`, like `gdal_translate -ot` (`u8` reads only `u8`). The nodata tag is parsed as the stored type and converted the same way, so nodata cells still match it. `read_geotiff_with_type` also returns the stored `SampleType`.
   - It honours PixelIsPoint like GDAL and reads GDAL's floating-point predictor (checked on `dem.tif`). It rejects a geographic CRS or an EPSG code other than 2154, and accepts a user-defined CRS or none.
   - `write_geotiff(path, Compression::{None, Deflate})` adds the horizontal predictor for `u8` only.
@@ -373,24 +373,24 @@ _Each session appends findings here: decisions, tolerances, measured parity, tim
 ### Step 2 (branch `rust-pipeline/step-2-raster-ops`, cut from `remove-pdal-gdal` after the step 1 merge)
 
 - **Parity: bit-identical.** On all four poussebout tiles, `compare_rasters` exits 0 for `dem_with_buffer.tif` (after `gdal_fillnodata`), the three `*_vegetation_with_buffer.tif`, `dem_2m_with_buffer.tif` and `slopes.tif`. `contours-raw.shp` and all 17 final PNGs are byte-identical too. `--skip-lidar --ocad` batch: 12.3 s vs 15.2 s for `cassini-reference`.
-- **Buffer** ([buffer.rs](../../src/buffer.rs)): `create_tif_with_buffer::<T>(…, resolution)` replaces the `-ot` string with the output type (`f32` for the DEM, `u8` for vegetation). Sources are read as `T`, pasted in order (tile, then neighbours) with nearest neighbour at output cell centres; nodata is transparent and a later valid cell wins, like the VRT. The output nodata is the tile raster's (an error if it has none); uncovered cells are nodata. Output size is `round(extent / resolution)`, uncompressed like `gdal_translate`. The DEM extent bug (2 km overhang of nodata) is harmless here: the overhang is transparent. A missing neighbour raster is skipped with a warning, as `gdalbuildvrt` skips files it cannot open; the tile's own raster is required. The function returns the grid it writes, so vegetation no longer re-reads the three `*_with_buffer.tif` (the files are still written, for the parity checks and step 3). Errors name the output file and the tile.
-- **2 m DEM** (`downsample_average` in [dem.rs](../../src/dem.rs)): `f64` sum of the valid cells of each 4×4 block, divided by their count, cast to `f32`. Matches GDAL 3.12 exactly. Tile extents come from rounded LAS header bounds, so the size need not be a multiple of 4: like GDAL, the output size is `round(size / 4)`, a remainder under half a block is dropped and a partial last block repeats the last row or column (GDAL's edge clamping, measured with impulse rasters; tested bit-exact on 5×5, 9×6 and 10×7). The factor is a constant with a compile-time check that it is an integer. `DEM_BLOCK_SIZE` is now `f64`, so it is the exact grid resolution for any value; `cliffs.rs` narrows it to `f32` for its pixel maths (no change at 0.5).
+- **Buffer** ([buffer.rs](../../src/raster/mosaic.rs)): `create_tif_with_buffer::<T>(…, resolution)` replaces the `-ot` string with the output type (`f32` for the DEM, `u8` for vegetation). Sources are read as `T`, pasted in order (tile, then neighbours) with nearest neighbour at output cell centres; nodata is transparent and a later valid cell wins, like the VRT. The output nodata is the tile raster's (an error if it has none); uncovered cells are nodata. Output size is `round(extent / resolution)`, uncompressed like `gdal_translate`. The DEM extent bug (2 km overhang of nodata) is harmless here: the overhang is transparent. A missing neighbour raster is skipped with a warning, as `gdalbuildvrt` skips files it cannot open; the tile's own raster is required. The function returns the grid it writes, so vegetation no longer re-reads the three `*_with_buffer.tif` (the files are still written, for the parity checks and step 3). Errors name the output file and the tile.
+- **2 m DEM** (`downsample_average` in [dem.rs](../../src/contours/extract.rs)): `f64` sum of the valid cells of each 4×4 block, divided by their count, cast to `f32`. Matches GDAL 3.12 exactly. Tile extents come from rounded LAS header bounds, so the size need not be a multiple of 4: like GDAL, the output size is `round(size / 4)`, a remainder under half a block is dropped and a partial last block repeats the last row or column (GDAL's edge clamping, measured with impulse rasters; tested bit-exact on 5×5, 9×6 and 10×7). The factor is a constant with a compile-time check that it is an integer. `DEM_BLOCK_SIZE` is now `f64`, so it is the exact grid resolution for any value; `cliffs.rs` narrows it to `f32` for its pixel maths (no change at 0.5).
 - **Slope** (`slopes_in_degrees`): Horn's window sums in `f32` (GDAL reads a Float32 DEM as `float`), then `f64` for `* (1/ewres)`, `sqrt`, `/ 8`, `atan`, `to_degrees`. Edges and cells with a nodata neighbour are -9999. Exact against GDAL 3.12 on Linux (both use glibc `atan`; other platforms may differ by an ulp).
 - **DEM step order** is unchanged: buffer → `gdal_fillnodata` in place → read the filled DEM once → 2 m DEM → `gdal_contour` → slope. Step 3 can keep the filled `Grid<f32>` in memory instead of re-reading it.
-- **Projection** ([projection.rs](../../src/projection.rs), in `lib.rs` next to `grid`): direct LCC formulas (Snyder), no new dependency, constants computed once in a `LazyLock`. Only `lambert93_to_wgs84` is used so far; `wgs84_to_lambert93` is for step 5 (OSM import). Within 1e-8° of `cs2cs` (PROJ 9.7) for 7 points across France, forward within 1e-5 m. The Overpass bbox is formatted with `{:.8}` to keep the query as `cs2cs -f %.8f` produced it.
+- **Projection** ([projection.rs](../../src/geo/projection.rs), in `lib.rs` next to `grid`): direct LCC formulas (Snyder), no new dependency, constants computed once in a `LazyLock`. Only `lambert93_to_wgs84` is used so far; `wgs84_to_lambert93` is for step 5 (OSM import). Within 1e-8° of `cs2cs` (PROJ 9.7) for 7 points across France, forward within 1e-5 m. The Overpass bbox is formatted with `{:.8}` to keep the query as `cs2cs -f %.8f` produced it.
 - **Removed:** `gdalbuildvrt`, both `gdal_translate`, `gdaldem` and `cs2cs` calls, and the now-unused `Stage::Buffer` and `Stage::Download`. `checked_output_with_input` stays in `process.rs`: `lidar.rs` pipes the PDAL pipeline through it.
 
 ### Step 3 (branch `rust-pipeline/step-3-fill-contours`, cut from `remove-pdal-gdal` after the step 2 merge)
 
 - **Parity: bit-identical.** On all four poussebout tiles, `compare_rasters` exits 0 for `dem_with_buffer.tif`, `dem_2m_with_buffer.tif` and `slopes.tif`; `contours-raw.shp`, `.shx` and `.prj` are byte-identical (same features, vertices and order), and so are all 17 final PNGs. The `.dbf` differs only in header byte 29, the language driver ID (GDAL 0x57, `dbase` crate 0xF0); field definitions and records are identical. `--skip-lidar --ocad` batch: 11.8 s (19.2 s for `cassini-reference`, which also predates step 2).
-- **Fill** ([fill_nodata.rs](../../src/fill_nodata.rs)): a port of `GDALFillNodata` (GDAL 3.12, attribution kept), defaults of `gdal_fillnodata` (100 cells, inverse distance, no smoothing). Each nodata cell takes the inverse-distance mean of the nearest data cell in each of 4 quadrants, but within a column only the vertically nearest data cell (from a top-down and a bottom-up pass) is a candidate, and the column scan stops every 4 steps at the farthest quadrant distance. Filled cells never feed other cells. Arithmetic is reproduced exactly (`f64` sums, `f32` result). One exactness-preserving shortcut: cells with no candidate column within 100 cells are skipped (GDAL scans them for nothing). Speed on tile 907000_6454000 (2800², unfilled DEM rebuilt with the old `gdalbuildvrt` + `gdal_translate`): **0.40 s vs 1.9 s** for `gdal_fillnodata`. The DEM stays in memory from buffer to slope; `dem_with_buffer.tif` is written once, filled.
-- **Contours** ([marching_squares.rs](../../src/marching_squares.rs)): **not the `contour` crate**, as the plan suggested. It has no nodata support, closes rings along the grid border, and its `smooth` flag is what enables linear interpolation (off means cell midpoints). GDAL extends lines half a cell into nodata (squares with nodata corners are split into sub-squares) and to the grid edge, and Pullautin's smoothing depends on vertex order and line length (lines under 15 vertices are dropped, over 101 thinned), so a port of GDAL's marching squares (`square.h`, `level_generator.h`, `segment_merger.h`, `contour.cpp`, MIT) was the way to parity. Only the line mode is ported (no polygons, no border segments). The ported details that matter for exactness: `fudge` (values within 1e-6 of a level moved up), whole squares interpolate from the side midpoint, the same saddle choice, levels from the band's valid min/max (a minimum on a level excludes it), and the segment merger's row-by-row join and emission order. `ID` from 0, `elev` Numeric(24,15), `ID` Numeric(8,0), the ESRI WKT `.prj` OGR writes. Readers don't depend on line direction (depressions are detected from the DEM), but it matches GDAL anyway. Downsample + contours + both writes take 0.09–0.19 s per tile; `gdal_contour` alone took 0.25 s.
+- **Fill** ([fill_nodata.rs](../../src/raster/fill_nodata.rs)): a port of `GDALFillNodata` (GDAL 3.12, attribution kept), defaults of `gdal_fillnodata` (100 cells, inverse distance, no smoothing). Each nodata cell takes the inverse-distance mean of the nearest data cell in each of 4 quadrants, but within a column only the vertically nearest data cell (from a top-down and a bottom-up pass) is a candidate, and the column scan stops every 4 steps at the farthest quadrant distance. Filled cells never feed other cells. Arithmetic is reproduced exactly (`f64` sums, `f32` result). One exactness-preserving shortcut: cells with no candidate column within 100 cells are skipped (GDAL scans them for nothing). Speed on tile 907000_6454000 (2800², unfilled DEM rebuilt with the old `gdalbuildvrt` + `gdal_translate`): **0.40 s vs 1.9 s** for `gdal_fillnodata`. The DEM stays in memory from buffer to slope; `dem_with_buffer.tif` is written once, filled.
+- **Contours** ([marching_squares.rs](../../src/raster/marching_squares.rs)): **not the `contour` crate**, as the plan suggested. It has no nodata support, closes rings along the grid border, and its `smooth` flag is what enables linear interpolation (off means cell midpoints). GDAL extends lines half a cell into nodata (squares with nodata corners are split into sub-squares) and to the grid edge, and Pullautin's smoothing depends on vertex order and line length (lines under 15 vertices are dropped, over 101 thinned), so a port of GDAL's marching squares (`square.h`, `level_generator.h`, `segment_merger.h`, `contour.cpp`, MIT) was the way to parity. Only the line mode is ported (no polygons, no border segments). The ported details that matter for exactness: `fudge` (values within 1e-6 of a level moved up), whole squares interpolate from the side midpoint, the same saddle choice, levels from the band's valid min/max (a minimum on a level excludes it), and the segment merger's row-by-row join and emission order. `ID` from 0, `elev` Numeric(24,15), `ID` Numeric(8,0), the ESRI WKT `.prj` OGR writes. Readers don't depend on line direction (depressions are detected from the DEM), but it matches GDAL anyway. Downsample + contours + both writes take 0.09–0.19 s per tile; `gdal_contour` alone took 0.25 s.
 - **Removed:** the `gdal_fillnodata` and `gdal_contour` calls, and the now-unused `Stage::Dem` and `Stage::Contours`. Remaining external calls: `pdal` (step 4) and `ogr2ogr` (step 5).
 - **Review fixes:**
-  - [buffer.rs](../../src/buffer.rs) splits `mosaic_with_buffer` from `create_tif_with_buffer`, so `dem_with_buffer.tif` really is written once, filled.
+  - [buffer.rs](../../src/raster/mosaic.rs) splits `mosaic_with_buffer` from `create_tif_with_buffer`, so `dem_with_buffer.tif` really is written once, filled.
   - `fill_nodata` keeps only the row of each column neighbour (4 bytes per cell, about 31 MB for a 2800² tile, down from 12 bytes plus a mask) and reads values back from the grid, as data cells never change.
   - `level_range` uses a binary search, and the merger emits a row's finished lines in one pass.
-  - The shapefile output moved to [contour_shapefile.rs](../../src/contour_shapefile.rs). The `shapefile` and `dbase` writers write their headers in `Drop` and discard the errors, so the raw contours are written to memory first, then to disk, where every error surfaces. An empty layer is patched to a polyline header with a zero extent, as OGR writes it.
+  - The shapefile output moved to [contour_shapefile.rs](../../src/contours/shapefile.rs). The `shapefile` and `dbase` writers write their headers in `Drop` and discard the errors, so the raw contours are written to memory first, then to disk, where every error surfaces. An empty layer is patched to a polyline header with a zero extent, as OGR writes it.
   - `create_dem_contours_and_slopes` returns the contour lines, which go in memory to the smoothing and form-line steps. `contours-raw.shp` is no longer read back: it is only an output to inspect. `contours.shp` and `formlines.shp` take their fields from `contour_table()` instead of copying the raw file's table info, and are unchanged (byte-identical to `cassini-reference`).
   - `merged-map.ocd` differs between two runs of the same binary, so it can't be compared byte for byte.
 
@@ -401,7 +401,7 @@ _Each session appends findings here: decisions, tolerances, measured parity, tim
   - classes only: 1.014 / 0.677 / 12.722
   - height bands as the pipeline intended: 1.227 / 2.846 / 10.350 (medium ×4)
 
-  [lidar.rs](../../src/lidar.rs) reproduces the reference, so there is no height-above-ground code. Classifying by height bands would be a deliberate render change, to try separately, like the DEM quality work.
+  [lidar.rs](../../src/lidar/mod.rs) reproduces the reference, so there is no height-above-ground code. Classifying by height bands would be a deliberate render change, to try separately, like the DEM quality work.
 - **One pass, not two:** without HAG the vegetation doesn't need the DEM, so `dem.tif` and the three counts are accumulated in a single streaming pass (`TileRasters`).
 - **Semantics reproduced from PDAL's source:**
   - `writers.gdal` binmode: `floor(x - min_x)`, `floor(y - min_y)`, so edge points go east/north, and points on the tile's east/north edge are dropped.
@@ -443,7 +443,7 @@ _Each session appends findings here: decisions, tolerances, measured parity, tim
   - Per-tag counts are identical, and areas and lengths match within 0.0005% (519 tag rows).
   - The final renders of `--skip-lidar --ocad` batches on poussebout (against `out-reference-poussebout`) and tunnels (against a fresh `cassini-reference` run) are pixel-identical: all 34 PNGs. The new binary ran with `PATH=/nonexistent`.
 - **Field differences are encoding only**, in 74 features over the 27 tiles, in no field `vectors.rs` reads:
-  - OGR writes ISO-8859-1 (LDID 87) and turns other characters into `?` (`’`, `−`). [osm_import](../../src/osm_import/mod.rs) writes UTF-8 with a `.cpg`; `ogrinfo` reads it correctly.
+  - OGR writes ISO-8859-1 (LDID 87) and turns other characters into `?` (`’`, `−`). [osm_import](../../src/formats/osm/mod.rs) writes UTF-8 with a `.cpg`; `ogrinfo` reads it correctly.
   - Values over 254 bytes are cut on a character boundary. OGR cuts at 254 Latin-1 characters, so with accented values the UTF-8 cut comes a few characters earlier.
 - **Semantics ported** from `ogr/ogrsf_frmts/osm`, `ograssemblepolygon.cpp` and `organizePolygons` (MIT, attribution kept):
   - Node coordinates are stored as integers in 1e-7° (`floor(x * 1e7 + 0.5)`); rings are assembled in lon/lat, then projected.
@@ -467,10 +467,10 @@ _Each session appends findings here: decisions, tolerances, measured parity, tim
   - `cargo run --release --example compare_shapefiles -- a_dir b_dir [--tolerance 1e-4]` compares `multipolygons.shp` and `lines.shp`. It prints per-tag counts and areas or lengths, then matches features by OSM id and compares fields and vertices. Exit 0 = identical, 1 = different, 2 = error. It reads OGR's Latin-1 `.dbf` itself, as the `dbase` crate here has no code pages.
   - `cargo run --release --example osm_to_shapefiles -- tile.osm out_dir` runs the conversion alone.
 - **Code:**
-  - [shapefile_output.rs](../../src/shapefile_output.rs), in `lib.rs`, is the shapefile writer that `contour_shapefile.rs` used to contain: it writes to memory first, fixes the empty-layer header and writes the `.prj`. The contour files are unchanged (byte-identical, apart from the known `.dbf` byte 29).
+  - [shapefile_output.rs](../../src/formats/shapefile.rs), in `lib.rs`, is the shapefile writer that `contour_shapefile.rs` used to contain: it writes to memory first, fixes the empty-layer header and writes the `.prj`. The contour files are unchanged (byte-identical, apart from the known `.dbf` byte 29).
   - New dependency: `quick-xml` 0.42.
 - **Review follow-up:**
-  - The vector step reads the OSM file in memory ([`read_osm_file`](../../src/osm_import/mod.rs)) and no longer writes `shapes/`. `vectors.rs` classifies a tag map built from the OSM tags, or from a `--shapefiles` record's text columns then its `other_tags`. A test checks both give the same features. `other_tags` is no longer cut on this path, so the 3 tunnels railways keep `tunnel`.
+  - The vector step reads the OSM file in memory ([`read_osm_file`](../../src/formats/osm/mod.rs)) and no longer writes `shapes/`. `vectors.rs` classifies a tag map built from the OSM tags, or from a `--shapefiles` record's text columns then its `other_tags`. A test checks both give the same features. `other_tags` is no longer cut on this path, so the 3 tunnels railways keep `tunnel`.
   - Symbol 306 stays off for OSM files, as with `ogr2ogr`: only a `--shapefiles` layer with an `intermittent` (spelling fixed) or `seasonal` column draws it. Which tags should draw 306 is left for step 8.
   - The parser fails on a file that is not one whole `<osm>` element (empty, HTML or text, truncated), where it used to read an empty map, and warns about Overpass `<remark>`s. The download goes to `<tile>.osm.part`, renamed when complete, and `fix_osm_file` is gone.
   - Duplicate nodes keep the first, as OGR's SQLite insert does.
@@ -516,7 +516,7 @@ _Each session appends findings here: decisions, tolerances, measured parity, tim
 
 ### Step 7 (branch `rust-pipeline/step-7-packaging`, cut from `remove-pdal-gdal` after the step 6 merge)
 
-- **reqwest `=0.10.10` → 0.13.5**, `default-features = false`, features `blocking`, `rustls` (aws-lc-rs and `rustls-platform-verifier`: the OS trust store on macOS and Windows, the system CA files on Linux) and `system-proxy`. [download.rs](../../src/download.rs) compiled unchanged. OpenSSL and native-tls are gone from `Cargo.lock`. Checked with a real Overpass download under `PATH=/nonexistent`.
+- **reqwest `=0.10.10` → 0.13.5**, `default-features = false`, features `blocking`, `rustls` (aws-lc-rs and `rustls-platform-verifier`: the OS trust store on macOS and Windows, the system CA files on Linux) and `system-proxy`. [download.rs](../../src/net/overpass.rs) compiled unchanged. OpenSSL and native-tls are gone from `Cargo.lock`. Checked with a real Overpass download under `PATH=/nonexistent`.
 - **skia-safe stays at 0.75.** skia-binaries 0.75.0 has prebuilt Skia for all four targets, but not for the static MSVC runtime. So dist's `msvc-crt-static` is off, and the Windows binary needs `VCRUNTIME140.dll`, as the old builds did. The installation guide says how to install the redistributable.
 - **Why the old release workflows broke:** `macos-13` is retired (the x86_64 job waits 24 h, then gets cancelled) and `macos-14` is rejected ("not supported"). 0.16.0 and 0.17.0 have no x86_64 macOS asset, and 0.17.0 has no macOS asset at all.
 - **dist 0.34.0** (user's choice) replaces the four workflows. Config is in [dist-workspace.toml](../../dist-workspace.toml); `dist generate` writes `release.yml`. Process and maintenance are in [RELEASING.md](../../RELEASING.md).

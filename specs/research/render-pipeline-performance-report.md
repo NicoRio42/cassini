@@ -20,7 +20,7 @@ The first two items are relatively contained. Reducing layers and changing raste
 
 ## Scope and method
 
-The review follows the single-tile `render` path from [`src/main.rs`](../../src/main.rs) through [`src/render.rs`](../../src/render.rs), including raster buffering, vegetation, DEM preparation, contours, cliffs, vectors, compositing, and lossless WebP encoding.
+The review follows the single-tile `render` path from [`src/cli/commands.rs`](../../src/cli/commands.rs) through [`src/pipeline/render.rs`](../../src/pipeline/render.rs), including raster buffering, vegetation, DEM preparation, contours, cliffs, vectors, compositing, and lossless WebP encoding.
 
 A representative 1 km tile was rendered at 600 DPI in a release build with merged undergrowth and vector rendering enabled. The filesystem cache was warm. The current working tree, including its in-progress lossless WebP output changes, was used.
 
@@ -43,7 +43,7 @@ All 13 existing tests passed with `cargo test --quiet`. The repository does not 
 
 Priority: high
 
-[`create_dem_with_buffer_and_slopes_tiff`](../../src/dem.rs) currently creates a buffered DEM through [`create_tif_with_buffer`](../../src/buffer.rs) without specifying an output type. The source DEM and buffered result are consequently `Float64`. `gdal_fillnodata` dominates the measured render and has to process the complete 2800 by 2800 raster.
+[`create_dem_with_buffer_and_slopes_tiff`](../../src/cliffs/slopes.rs) currently creates a buffered DEM through [`create_tif_with_buffer`](../../src/raster/mosaic.rs) without specifying an output type. The source DEM and buffered result are consequently `Float64`. `gdal_fillnodata` dominates the measured render and has to process the complete 2800 by 2800 raster.
 
 An isolated comparison on the representative tile produced the following result:
 
@@ -67,7 +67,7 @@ If acceptable, producing the DEM as `Float32` during LiDAR preprocessing would a
 
 Priority: high
 
-[`create_tif_with_buffer`](../../src/buffer.rs) always launches `gdalbuildvrt`, even when its input list contains only the tile raster. A VRT is useful for mosaicking neighbors but adds no value for a single source.
+[`create_tif_with_buffer`](../../src/raster/mosaic.rs) always launches `gdalbuildvrt`, even when its input list contains only the tile raster. A VRT is useful for mosaicking neighbors but adds no value for a single source.
 
 On the test system, creating one single-source VRT took approximately 0.27 seconds. The render path does this for the three vegetation rasters and the DEM, making the avoidable overhead roughly 1.1 seconds per tile without neighbors.
 
@@ -77,7 +77,7 @@ When `neighbor_tiles.is_empty()`, pass the source TIFF directly to `gdal_transla
 
 Priority: high
 
-[`Canvas::draw_polyline`](../../src/canvas.rs), `draw_filled_polygon`, and `draw_filled_polygon_with_holes` call `Canvas::save()` after every draw. That method invokes Skia's canvas `save()` operation, but there is no corresponding `restore()` anywhere in the renderer.
+[`Canvas::draw_polyline`](../../src/map/canvas.rs), `draw_filled_polygon`, and `draw_filled_polygon_with_holes` call `Canvas::save()` after every draw. That method invokes Skia's canvas `save()` operation, but there is no corresponding `restore()` anywhere in the renderer.
 
 Skia `save()` pushes matrix and clipping state; it does not flush or commit a drawing operation. The current behavior therefore grows the save stack once per drawn geometry without providing a rendering benefit. This can become significant on vector-dense tiles.
 
@@ -87,7 +87,7 @@ Remove these calls. If a future operation needs a temporary transform or clip, p
 
 Priority: high for memory, medium for single-tile latency
 
-[`MapRenderer`](../../src/map_renderer.rs) eagerly owns approximately thirteen full-resolution RGBA Skia canvases. At 600 DPI, a 1 km tile is 2362 by 2362 pixels and each canvas occupies about 21.3 MiB before allocator and Skia overhead. The layer set therefore accounts for roughly 277 MiB by itself, consistent with the observed 371 MB process peak.
+[`MapRenderer`](../../src/map/renderer.rs) eagerly owns approximately thirteen full-resolution RGBA Skia canvases. At 600 DPI, a 1 km tile is 2362 by 2362 pixels and each canvas occupies about 21.3 MiB before allocator and Skia overhead. The layer set therefore accounts for roughly 277 MiB by itself, consistent with the observed 371 MB process peak.
 
 The renderer also overlays every layer during final composition, including layers that remained empty. This is especially wasteful with `--skip-vector`, which still allocates the vector canvases.
 
@@ -103,7 +103,7 @@ The third approach offers the largest memory reduction and removes most full-ima
 
 Priority: high
 
-The central vegetation loop in [`render_vegetation`](../../src/vegetation.rs) traverses `x` in the outer loop and `y` in the inner loop. TIFF pixels and `RgbaImage` pixels are row-major, so the current traversal repeatedly jumps by an entire row instead of accessing adjacent memory.
+The central vegetation loop in [`render_vegetation`](../../src/vegetation/mod.rs) traverses `x` in the outer loop and `y` in the inner loop. TIFF pixels and `RgbaImage` pixels are row-major, so the current traversal repeatedly jumps by an entire row instead of accessing adjacent memory.
 
 The loop also performs, per 1 m cell:
 
@@ -130,10 +130,10 @@ Priority: medium
 
 Vegetation, contours, and cliffs are each encoded as full-resolution PNG files and then decoded into Skia canvases by `MapRenderer`:
 
-- [`render_vegetation`](../../src/vegetation.rs)
-- [`pullautin_cull_formlines_render_contours`](../../src/pullautin_contours_render.rs)
-- [`render_cliffs`](../../src/cliffs.rs)
-- [`MapRenderer::new`](../../src/map_renderer.rs)
+- [`render_vegetation`](../../src/vegetation/mod.rs)
+- [`pullautin_cull_formlines_render_contours`](../../src/contours/formlines.rs)
+- [`render_cliffs`](../../src/cliffs/raster.rs)
+- [`MapRenderer::new`](../../src/map/renderer.rs)
 
 Return in-memory image or surface values from these stages and pass them directly into the compositor. This removes three PNG encodes, writes, reads, and decodes. Intermediate PNG output can remain available behind an explicit diagnostic option if it is useful for debugging.
 
@@ -143,7 +143,7 @@ Choose one canonical pixel representation at the stage boundary. Repeated conver
 
 Priority: medium to low
 
-[`render_cliffs`](../../src/cliffs.rs) scans every buffered slope pixel and calculates output coordinates before checking whether the slope exceeds either cliff threshold. It also performs division and remainder for every element to recover `(x, y)`.
+[`render_cliffs`](../../src/cliffs/raster.rs) scans every buffered slope pixel and calculates output coordinates before checking whether the slope exceeds either cliff threshold. It also performs division and remainder for every element to recover `(x, y)`.
 
 Improvements that should preserve behavior:
 
@@ -158,7 +158,7 @@ The measured cliff renderer took about one second, so these are useful but less 
 
 Priority: medium to low
 
-Contour rendering in [`pullautin_contours_render.rs`](../../src/pullautin_contours_render.rs) simulates line width by drawing each segment repeatedly at a grid of pixel offsets. Depending on contour class, this can issue approximately 16 to 49 line operations for one logical segment.
+Contour rendering in [`pullautin_contours_render.rs`](../../src/contours/formlines.rs) simulates line width by drawing each segment repeatedly at a grid of pixel offsets. Depending on contour class, this can issue approximately 16 to 49 line operations for one logical segment.
 
 Render a contour polyline once with a configured Skia stroke width and dash pattern. Besides reducing draw calls, this would consolidate contour and vector rasterization onto the same graphics backend.
 
@@ -168,7 +168,7 @@ The output will not necessarily be pixel-identical because stroke joins, caps, a
 
 Priority: low for typical rural tiles; potentially higher for dense urban tiles
 
-The render pipeline invokes `ogr2ogr` twice on the same OSM input, once for multipolygons and once for lines. It then loads each complete shapefile into memory in [`render_map_with_osm_vector_shapes`](../../src/vectors.rs). Every line also constructs a `HashMap<String, String>` for `other_tags`, including temporary vectors and owned strings.
+The render pipeline invokes `ogr2ogr` twice on the same OSM input, once for multipolygons and once for lines. It then loads each complete shapefile into memory in [`render_map_with_osm_vector_shapes`](../../src/map/renderer.rs). Every line also constructs a `HashMap<String, String>` for `other_tags`, including temporary vectors and owned strings.
 
 Potential improvements:
 
@@ -183,7 +183,7 @@ Vector conversion and rendering were only about two seconds on the representativ
 
 Priority: low for latency, medium for memory
 
-[`Canvas::lossless_webp_data`](../../src/canvas.rs) allocates a complete unpremultiplied RGBA pixel buffer, encodes into a second growing `Vec<u8>`, and only then writes that vector to a file.
+[`Canvas::lossless_webp_data`](../../src/map/canvas.rs) allocates a complete unpremultiplied RGBA pixel buffer, encodes into a second growing `Vec<u8>`, and only then writes that vector to a file.
 
 Investigate the following, in order:
 
