@@ -3,7 +3,7 @@
 
 use crate::{
     config::Config,
-    error::{CassiniError, Result, ResultContext, Stage, TileId},
+    error::{CassiniError, Result, ResultContext},
     files::{is_input_file, remove_if_exists, GEOTIFF_EXTENSIONS, LAZ_EXTENSIONS},
     lidar::dem_with_buffer::{check_dem_with_buffer, create_dem_with_buffer},
     lidar::{
@@ -20,7 +20,7 @@ use crate::{
     pipeline::options::RenderOptions,
     pipeline::render::{remove_render_step_files, render_tile_map},
     raster::grid::GridExtent,
-    tile::{Artifact, Tile, TileWithNeighbors},
+    tile::{Artifact, Stage, Tile, TileId, TileWithNeighbors},
 };
 use log::{info, warn};
 use std::{
@@ -237,7 +237,7 @@ const PREVIOUS_VERSION_FILES: [&str; 6] = [
 fn cleanup_previous_run(tiles: &[TileWithNeighbors], output_dir: &Path) -> Result<()> {
     for tile in tiles {
         let dir_path = &tile.tile.render_dir_path;
-        remove_render_step_files(dir_path)?;
+        remove_render_step_files(&tile.tile.artifacts())?;
         for name in PREVIOUS_VERSION_FILES {
             let path = dir_path.join(name);
             remove_if_exists(&path).context(format!(
@@ -482,7 +482,15 @@ pub fn get_tiles_with_neighbors(
         let width = max_x - min_x;
         let height = max_y - min_y;
 
-        let dir_path = output_dir.join(format!("{}_{}_{}_{}", min_x, min_y, max_x, max_y));
+        let dir_path = output_dir.join(
+            TileId {
+                min_x,
+                min_y,
+                max_x,
+                max_y,
+            }
+            .dir_name(),
+        );
 
         let tile = Tile {
             lidar_dir_path: dir_path.to_path_buf(),
@@ -680,9 +688,17 @@ fn get_neighbor_tile_from_hash_map(
     max_x: i64,
     max_y: i64,
 ) -> Option<PathBuf> {
-    tiles_map
-        .get(&(min_x, min_y, max_x, max_y))
-        .map(|_| output_dir.join(format!("{}_{}_{}_{}", min_x, min_y, max_x, max_y)))
+    tiles_map.get(&(min_x, min_y, max_x, max_y)).map(|_| {
+        output_dir.join(
+            TileId {
+                min_x,
+                min_y,
+                max_x,
+                max_y,
+            }
+            .dir_name(),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -693,7 +709,7 @@ mod tests {
     };
     use crate::{
         config::Config,
-        error::{CassiniError, TileId},
+        error::CassiniError,
         geo::transform::RenderTransform,
         lidar::dem_with_buffer::read_dem_with_buffer,
         lidar::{
@@ -706,7 +722,7 @@ mod tests {
         map::style::{WHITE, YELLOW},
         pipeline::options::RenderOptions,
         raster::grid::{Compression, Grid},
-        tile::{Tile, TileWithNeighbors},
+        tile::{Tile, TileId, TileWithNeighbors},
         vegetation::UndergrowthMode,
     };
     use std::{

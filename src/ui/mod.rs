@@ -30,7 +30,7 @@ use crate::{
     geo::projection::lambert93_to_wgs84,
     net::http,
     pipeline::options::{BatchOptions, DEFAULT_BATCH_INPUT_DIR, DEFAULT_BATCH_OUTPUT_DIR},
-    tile::Artifact,
+    tile::{Artifact, TileId},
 };
 use ign::{tiles_in_geometry, Geometry, IgnTile};
 use job::{Job, JobInput};
@@ -413,7 +413,12 @@ fn results(token: &str) -> Vec<ResultTile> {
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let [min_x, min_y, max_x, max_y] = tile_extent(&name)?;
+            let TileId {
+                min_x,
+                min_y,
+                max_x,
+                max_y,
+            } = TileId::from_dir_name(&name)?;
             let modified = fs::metadata(entry.path().join(MAP_FILE_NAME))
                 .and_then(|metadata| metadata.modified())
                 .ok()?
@@ -440,15 +445,6 @@ fn results(token: &str) -> Vec<ResultTile> {
     tiles
 }
 
-/// The extent in a tile directory name, `907000_6454000_908000_6455000`.
-fn tile_extent(name: &str) -> Option<[i64; 4]> {
-    let values: Vec<i64> = name
-        .split('_')
-        .map(|value| value.parse().ok())
-        .collect::<Option<_>>()?;
-    values.try_into().ok()
-}
-
 fn result_image(path: &str) -> Reply {
     let Some(name) = path
         .strip_prefix("/results/")
@@ -457,7 +453,7 @@ fn result_image(path: &str) -> Reply {
         return Reply::Error(404, "not found".to_owned());
     };
     // Only the tile directories of the output directory are served.
-    if tile_extent(name).is_none() {
+    if TileId::from_dir_name(name).is_none() {
         return Reply::Error(404, "not found".to_owned());
     }
     match File::open(Path::new(OUTPUT_DIR).join(name).join(MAP_FILE_NAME)) {
@@ -471,14 +467,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_tile_extents_from_output_directory_names_only() {
-        assert_eq!(
-            tile_extent("907000_6454000_908000_6455000"),
-            Some([907000, 6454000, 908000, 6455000])
-        );
-        assert_eq!(tile_extent("../907000_6454000_908000_6455000"), None);
-        assert_eq!(tile_extent("907000_6454000_908000"), None);
-        assert_eq!(tile_extent("merged-map.png"), None);
+    fn serves_tile_directory_names_only() {
+        assert!(TileId::from_dir_name("../907000_6454000_908000_6455000").is_none());
+        assert!(TileId::from_dir_name("907000_6454000_908000_6455000/..").is_none());
     }
 
     #[test]

@@ -3,11 +3,11 @@
 
 use crate::{
     constants::DEM_BLOCK_SIZE,
-    error::{CassiniError, Result, TileId},
+    error::{CassiniError, Result},
     raster::fill_nodata::{fill_nodata, DEFAULT_MAX_SEARCH_DISTANCE},
     raster::grid::{Compression, Grid, GridExtent},
     raster::mosaic::{buffered_extent, mosaic_with_buffer},
-    tile::{Artifact, Tile},
+    tile::{Artifact, Tile, TileArtifacts, TileId},
 };
 use log::info;
 use std::{
@@ -26,7 +26,7 @@ pub fn create_dem_with_buffer(tile: &Tile, neighbor_tiles: &[PathBuf]) -> Result
     let mut dem_with_buffer =
         mosaic_with_buffer::<f32>(tile, neighbor_tiles, Artifact::Dem, DEM_BLOCK_SIZE)?;
     fill_dem_with_buffer(&mut dem_with_buffer, &TileId::from(tile));
-    write_dem_with_buffer(&tile.render_dir_path, &dem_with_buffer)?;
+    write_dem_with_buffer(&tile.artifacts(), &dem_with_buffer)?;
 
     let duration = start.elapsed();
 
@@ -38,13 +38,10 @@ pub fn create_dem_with_buffer(tile: &Tile, neighbor_tiles: &[PathBuf]) -> Result
     Ok(dem_with_buffer)
 }
 
-/// Writes `dem_with_buffer`, the filled DEM of a buffered tile, to
-/// `dem_with_buffer.tif` in `dir_path`.
-pub fn write_dem_with_buffer(dir_path: &Path, dem_with_buffer: &Grid<f32>) -> Result<()> {
-    dem_with_buffer.write_geotiff(
-        &dir_path.join(Artifact::DemWithBuffer.file_name()),
-        Compression::None,
-    )
+/// Writes `dem_with_buffer`, the filled DEM of a buffered tile, to its
+/// `dem_with_buffer.tif`.
+pub fn write_dem_with_buffer(artifacts: &TileArtifacts, dem_with_buffer: &Grid<f32>) -> Result<()> {
+    dem_with_buffer.write_geotiff(&artifacts.dem_with_buffer(), Compression::None)
 }
 
 /// Fills the holes of the buffered DEM of `tile`.

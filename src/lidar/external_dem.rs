@@ -21,8 +21,9 @@ use std::path::Path;
 
 use crate::{
     constants::DEM_BLOCK_SIZE,
-    error::{CassiniError, Result, TileId},
+    error::{CassiniError, Result},
     raster::grid::Grid,
+    tile::TileId,
 };
 
 /// The nodata value given to a DEM without one.

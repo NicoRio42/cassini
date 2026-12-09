@@ -53,6 +53,9 @@ enum Commands {
         output_dir: PathBuf,
 
         #[command(flatten)]
+        config: ConfigArgs,
+
+        #[command(flatten)]
         shapefiles: ShapefilesArgs,
 
         #[command(flatten)]
@@ -86,7 +89,7 @@ enum Commands {
         output_dir: PathBuf,
 
         #[command(flatten)]
-        config: ConfigArgs,
+        config: LidarConfigArgs,
     },
 
     /// Run only the map generation step for a single tile
@@ -175,6 +178,18 @@ struct ConfigArgs {
     config: Option<PathBuf>,
 }
 
+/// The LiDAR step uses no configuration, but takes the option of the other
+/// steps, so that a script can pass the same options to every step.
+#[derive(clap::Args, Debug)]
+struct LidarConfigArgs {
+    #[arg(
+        long,
+        short = 'C',
+        help = "The path to a configuration file to check. The LiDAR processing step uses no configuration: the file only has to be valid"
+    )]
+    config: Option<PathBuf>,
+}
+
 #[derive(clap::Args, Debug)]
 struct ShapefilesArgs {
     #[arg(
@@ -199,7 +214,8 @@ mod tests {
             .expect("command should accept a config path");
 
         match args.command {
-            Commands::Lidar { config, .. }
+            Commands::Lidar { config, .. } => config.config,
+            Commands::Process { config, .. }
             | Commands::Render { config, .. }
             | Commands::Batch { config, .. } => config.config,
             _ => panic!("unexpected command"),
@@ -217,7 +233,7 @@ mod tests {
 
     #[test]
     fn config_option_is_available_on_processing_commands() {
-        for command in ["lidar", "render", "batch"] {
+        for command in ["process", "lidar", "render", "batch"] {
             assert_eq!(
                 parsed_config(command, "--config"),
                 Some(PathBuf::from("custom.json"))

@@ -15,29 +15,18 @@ const CLI_REFERENCE: &str = "docs/src/content/docs/reference/cli-reference.mdx";
 const CONFIGURATION_REFERENCE: &str = "docs/src/content/docs/reference/configuration-reference.mdx";
 const BEGIN: &str = "{/* generated: ";
 const END: &str = "{/* end generated */}";
+/// The version that `cassini --version` prints, in the docs.
+const VERSION_PLACEHOLDER: &str = "<version>";
 
 /// The content of the generated block `name`.
 fn generated_block(name: &str) -> String {
-    let code_block =
-        |language: &str, content: &str| format!("```{language}\n{}\n```", content.trim_end());
-    if name == "cassini --version" {
-        return code_block("text", &Args::command().render_version());
-    }
-    if name == "cassini --help" {
-        return code_block("text", &Args::command().render_help().to_string());
-    }
-    if let Some(subcommand) = name
-        .strip_prefix("cassini ")
-        .and_then(|name| name.strip_suffix(" --help"))
-    {
-        let mut command = Args::command();
-        command.build();
-        let help = command
-            .find_subcommand_mut(subcommand)
-            .unwrap_or_else(|| panic!("no `{subcommand}` command"))
-            .render_help()
-            .to_string();
-        return code_block("text", &help);
+    // Without the trailing spaces of the long help, which editors remove.
+    let code_block = |language: &str, content: &str| {
+        let lines: Vec<&str> = content.trim_end().lines().map(str::trim_end).collect();
+        format!("```{language}\n{}\n```", lines.join("\n"))
+    };
+    if name == "cassini --version" || name.ends_with(" --help") {
+        return code_block("text", &command_line_output(name));
     }
     if name == "cassini config" {
         return code_block(
@@ -53,6 +42,23 @@ fn generated_block(name: &str) -> String {
         return table.trim_end().to_owned();
     }
     panic!("unknown generated block `{name}`");
+}
+
+/// What the command line `name` prints, with the version replaced by
+/// [`VERSION_PLACEHOLDER`], which would make every release change the docs.
+fn command_line_output(name: &str) -> String {
+    let error = Args::command()
+        .version(VERSION_PLACEHOLDER)
+        .try_get_matches_from(name.split_whitespace())
+        .expect_err("the help and the version end the parsing");
+    assert!(
+        matches!(
+            error.kind(),
+            clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+        ),
+        "`{name}` prints neither the help nor the version: {error}"
+    );
+    error.render().to_string()
 }
 
 /// The defaults of the configuration, by key, as JSON.

@@ -6,10 +6,10 @@ use std::{path::Path, time::Duration, time::Instant};
 
 use crate::{
     constants::BUFFER,
-    error::{Result, ResultContext, TileId},
+    error::{Result, ResultContext},
     geo::projection::lambert93_to_wgs84,
     net::http::{self, Download, NeverCancelled, RetryPolicy},
-    tile::Tile,
+    tile::{Tile, TileId},
 };
 
 const OVERPASS_API_URL: &str = "https://overpass-api.de/api/interpreter";

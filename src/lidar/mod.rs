@@ -35,14 +35,14 @@ use std::time::Instant;
 
 use crate::{
     constants::{DEM_BLOCK_SIZE, VEGETATION_BLOCK_SIZE},
-    error::{CassiniError, Result, ResultContext, Stage, TileId},
+    error::{CassiniError, Result, ResultContext},
     files::{check_not_an_artifact, remove_artifacts},
     formats::las::PointReader,
     lidar::dem_with_buffer::{fill_dem_with_buffer, write_dem_with_buffer},
     lidar::external_dem::read_external_dem,
     raster::grid::{Compression, Grid, Sample},
     raster::mosaic::paste_with_buffer,
-    tile::Artifact,
+    tile::{Artifact, Stage, TileArtifacts, TileId},
 };
 
 /// How the points are sorted into the low, medium and high vegetation
@@ -73,12 +73,13 @@ pub const VEGETATION_ARTIFACTS: [Artifact; 3] = [
     Artifact::HighVegetation,
 ];
 
-/// The files the LiDAR stage writes. Its output directory can hold other
-/// files, such as the LiDAR file itself, so only these are removed before a
-/// run. The OSM file is not one of them: it only depends on the tile extent
-/// and is slow to download.
-fn lidar_step_files() -> Vec<&'static str> {
-    Artifact::file_names(Stage::Lidar)
+/// The files the LiDAR stage writes, in its output directory, which is both
+/// the LiDAR and the render directory of the tile. That directory can hold
+/// other files, such as the LiDAR file itself, so only these are removed
+/// before a run. The OSM file is not one of them: it only depends on the
+/// tile extent and is slow to download.
+fn lidar_step_files(artifacts: &TileArtifacts) -> Vec<PathBuf> {
+    artifacts.paths(Stage::Lidar)
 }
 
 /// Whether [`generate_dem_and_vegetation_density_tiff_images_from_laz_file`]
@@ -94,7 +95,7 @@ pub enum FilledDem {
 /// How the vegetation densities of the LiDAR output in `lidar_dir_path` were
 /// sorted into layers, `None` without `vegetation_layers.txt`.
 pub fn read_vegetation_layers(lidar_dir_path: &Path) -> Result<Option<VegetationLayers>> {
-    let path = lidar_dir_path.join(Artifact::VegetationLayers.file_name());
+    let path = Artifact::VegetationLayers.in_lidar_dir(lidar_dir_path);
     let content = match std::fs::read_to_string(&path) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -198,7 +199,10 @@ pub fn generate_dem_and_vegetation_density_tiff_images_from_laz_file(
     drop(dem);
     fill_dem_with_buffer(&mut dem_with_buffer, &tile);
     if filled_dem == FilledDem::Write {
-        write_dem_with_buffer(output_dir_path, &dem_with_buffer)?;
+        write_dem_with_buffer(
+            &TileArtifacts::in_dir(output_dir_path, tile),
+            &dem_with_buffer,
+        )?;
     }
     if let Some(vegetation_by_height) = vegetation_by_height {
         vegetation_by_height.run(&dem_with_buffer)?;
@@ -255,8 +259,9 @@ pub fn run_dem_pass(
     // The output directory may hold the input files, which must survive the
     // cleanup below. The DEM is read before it, in case its name is not one
     // of an output.
+    let artifacts = TileArtifacts::in_dir(output_dir_path, tile);
     for input in [Some(laz_path), dem_path].into_iter().flatten() {
-        check_not_an_artifact(input, output_dir_path, &lidar_step_files())?;
+        check_not_an_artifact(input, &lidar_step_files(&artifacts))?;
     }
     let external_dem = dem_path
         .map(|dem_path| read_external_dem(dem_path, &tile))
@@ -279,7 +284,7 @@ pub fn run_dem_pass(
         "could not create LiDAR output directory `{}`",
         output_dir_path.display()
     ))?;
-    remove_artifacts(output_dir_path, &lidar_step_files())?;
+    remove_artifacts(&lidar_step_files(&artifacts))?;
 
     let mut ground_dem = external_dem.is_none().then(|| GroundDem::new(&tile));
     let mut vegetation = None;
@@ -310,16 +315,13 @@ pub fn run_dem_pass(
         (None, Some(ground_dem)) => ground_dem.grid(),
         (None, None) => unreachable!("a tile without a DEM file has a ground DEM"),
     };
-    dem.write_geotiff(
-        &output_dir_path.join(Artifact::Dem.file_name()),
-        Compression::Deflate,
-    )?;
+    dem.write_geotiff(&artifacts.dem(), Compression::Deflate)?;
     if with_vegetation {
         // A file without points has no voxel to thin, so any origin will do.
         let vegetation = vegetation.unwrap_or_else(|| {
             VegetationDensities::new(&tile, VoxelSet::new([0.0; 3], &bounds), None)
         });
-        write_vegetation(vegetation, layers, &tile, output_dir_path)?;
+        write_vegetation(vegetation, layers, &artifacts)?;
     }
 
     info!(
@@ -374,8 +376,7 @@ impl VegetationByHeightPass {
         write_vegetation(
             vegetation,
             VegetationLayers::Height,
-            &tile,
-            &output_dir_path,
+            &TileArtifacts::in_dir(&output_dir_path, tile),
         )?;
 
         info!(
@@ -429,9 +430,9 @@ fn point_columns(points: &PointData) -> impl Iterator<Item = (((f64, f64), f64),
 fn write_vegetation(
     vegetation: VegetationDensities,
     layers: VegetationLayers,
-    tile: &TileId,
-    output_dir_path: &Path,
+    artifacts: &TileArtifacts,
 ) -> Result<()> {
+    let tile = artifacts.id();
     let grids = vegetation.into_grids();
     let cells = grids[0].values.len().max(1) as f64;
     let [low, medium, high] = grids.each_ref().map(|grid| {
@@ -448,18 +449,15 @@ fn write_vegetation(
 
     let [low, medium, high] = grids;
     for (grid, artifact) in [low, medium, high].into_iter().zip(VEGETATION_ARTIFACTS) {
-        grid.write_geotiff(
-            &output_dir_path.join(artifact.file_name()),
-            Compression::Deflate,
-        )?;
+        grid.write_geotiff(&artifacts.path(artifact), Compression::Deflate)?;
     }
 
-    let layers_path = output_dir_path.join(Artifact::VegetationLayers.file_name());
+    let layers_path = artifacts.vegetation_layers();
     std::fs::write(&layers_path, layers.name())
         .context(format!("could not write `{}`", layers_path.display()))?;
 
     // Downstream tools use extent.txt as the completion marker, so write it last.
-    let extent_path = output_dir_path.join(Artifact::Extent.file_name());
+    let extent_path = artifacts.extent();
     let mut extent_file = File::create(&extent_path)
         .context(format!("could not create `{}`", extent_path.display()))?;
     extent_file
@@ -953,7 +951,7 @@ pub mod test_tiles {
     /// `dir`.
     pub fn vegetation_counts(dir: &Path) -> [Vec<u8>; 3] {
         super::VEGETATION_ARTIFACTS.map(|artifact| {
-            Grid::<u8>::read_geotiff(&dir.join(artifact.file_name()))
+            Grid::<u8>::read_geotiff(&artifact.in_lidar_dir(dir))
                 .unwrap()
                 .values
         })
@@ -1380,7 +1378,7 @@ mod tests {
         // A previous run, in `LidarClass` mode with a filled DEM.
         std::fs::write(output.join(Artifact::DemWithBuffer.file_name()), "stale").unwrap();
         std::fs::write(
-            output.join(Artifact::VegetationLayers.file_name()),
+            Artifact::VegetationLayers.in_lidar_dir(output),
             "lidar-class",
         )
         .unwrap();
@@ -1414,11 +1412,11 @@ mod tests {
         let output = dir.path();
         let laz_path = output.join("tile.laz");
         write_tile(&laz_path, 0.0, 100.0, &POINTS);
-        std::fs::write(output.join(Artifact::Dem.file_name()), "the user's DEM").unwrap();
+        std::fs::write(Artifact::Dem.in_lidar_dir(output), "the user's DEM").unwrap();
 
         let error = generate_dem_and_vegetation_density_tiff_images_from_laz_file(
             &laz_path,
-            Some(&output.join(Artifact::Dem.file_name())),
+            Some(&Artifact::Dem.in_lidar_dir(output)),
             output,
             VegetationLayers::Height,
             FilledDem::Skip,
@@ -1427,7 +1425,7 @@ mod tests {
 
         assert!(error.to_string().contains("would be replaced"), "{error}");
         assert_eq!(
-            std::fs::read_to_string(output.join(Artifact::Dem.file_name())).unwrap(),
+            std::fs::read_to_string(Artifact::Dem.in_lidar_dir(output)).unwrap(),
             "the user's DEM"
         );
     }
@@ -1442,7 +1440,7 @@ mod tests {
         for layers in [VegetationLayers::Height, VegetationLayers::LidarClass] {
             for filled_dem in [FilledDem::Write, FilledDem::Skip] {
                 let output = tempfile::tempdir().unwrap();
-                generate_dem_and_vegetation_density_tiff_images_from_laz_file(
+                let tile = generate_dem_and_vegetation_density_tiff_images_from_laz_file(
                     &laz_path,
                     None,
                     output.path(),
@@ -1451,12 +1449,10 @@ mod tests {
                 )
                 .unwrap();
 
+                let listed = lidar_step_files(&TileArtifacts::in_dir(output.path(), tile));
                 for entry in std::fs::read_dir(output.path()).unwrap() {
-                    let name = entry.unwrap().file_name();
-                    assert!(
-                        lidar_step_files().iter().any(|listed| name == *listed),
-                        "{name:?} is not a LiDAR step file"
-                    );
+                    let path = entry.unwrap().path();
+                    assert!(listed.contains(&path), "{path:?} is not a LiDAR step file");
                 }
             }
         }
@@ -1466,7 +1462,7 @@ mod tests {
     fn reads_the_vegetation_layers_of_the_lidar_output() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(read_vegetation_layers(dir.path()).unwrap(), None);
-        let path = dir.path().join(Artifact::VegetationLayers.file_name());
+        let path = Artifact::VegetationLayers.in_lidar_dir(dir.path());
         std::fs::write(&path, "lidar-class\n").unwrap();
         assert_eq!(
             read_vegetation_layers(dir.path()).unwrap(),

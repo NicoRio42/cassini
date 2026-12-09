@@ -1,39 +1,9 @@
-use std::{error::Error as StdError, fmt, path::PathBuf};
+use std::{error::Error as StdError, path::PathBuf};
+
+// Part of the errors' API.
+pub use crate::tile::{Stage, TileId};
 
 pub type Result<T> = std::result::Result<T, CassiniError>;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stage {
-    Lidar,
-    Render,
-}
-
-impl fmt::Display for Stage {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Lidar => "LiDAR processing",
-            Self::Render => "map rendering",
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct TileId {
-    pub min_x: i64,
-    pub min_y: i64,
-    pub max_x: i64,
-    pub max_y: i64,
-}
-
-impl fmt::Display for TileId {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "({}, {})-({}, {})",
-            self.min_x, self.min_y, self.max_x, self.max_y
-        )
-    }
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum CassiniError {

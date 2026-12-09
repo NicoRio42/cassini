@@ -5,14 +5,14 @@ use crate::cliffs::slopes::create_slopes;
 use crate::config::Config;
 use crate::contours::extract::create_raw_contours;
 use crate::contours::generate_contours_with_pullautin_algorithme;
-use crate::error::{CassiniError, Result, ResultContext, Stage, TileId};
-use crate::files::{remove_artifacts, remove_shapefile_artifacts};
+use crate::error::{CassiniError, Result, ResultContext};
+use crate::files::{remove_artifacts, remove_shapefile_artifact};
 use crate::geo::transform::RenderTransform;
 use crate::map::features::MapFeature;
 use crate::map::renderer::render_map_with_osm_vector_shapes;
 use crate::pipeline::options::RenderOptions;
 use crate::raster::grid::Grid;
-use crate::tile::{Artifact, ShapefileArtifact};
+use crate::tile::{ShapefileArtifact, Stage, TileArtifacts, TileId};
 use crate::vectors::{get_map_features_from_osm_file, get_map_features_from_osm_shapefiles};
 use crate::vegetation::areas::get_vegetation_features;
 use crate::{
@@ -20,11 +20,11 @@ use crate::{
     lidar::dem_with_buffer::read_dem_with_buffer, tile::Tile, vegetation::render_vegetation,
 };
 use log::info;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 /// Renders the tile to `full-map.png` from its filled DEM with buffer
-/// (`dem_with_buffer.tif`, see [`Artifact::DemWithBuffer`]),
+/// (`dem_with_buffer.tif`, see [`crate::tile::Artifact::DemWithBuffer`]),
 /// vegetation density rasters and vector data. Returns the map features to
 /// export when the OCAD export is requested.
 pub fn render_tile_map(
@@ -45,7 +45,7 @@ pub fn render_tile_map(
 
     // Nothing of a previous render in the same directory may be left, not
     // even an optional layer that this run does not write.
-    remove_render_step_files(&tile.render_dir_path)?;
+    remove_render_step_files(&tile.artifacts())?;
 
     let vegetation_rasters = render_vegetation(
         tile,
@@ -120,18 +120,21 @@ pub fn render_tile_map(
     Ok(Some(features))
 }
 
-/// The files the render step writes. `dem_with_buffer.tif` is not one of
-/// them: the render step reads it, and `--skip-lidar` reuses it.
-pub fn render_step_files() -> Vec<&'static str> {
-    Artifact::file_names(Stage::Render)
+/// The files the render step writes, but its shapefiles. The filled DEM is
+/// not one of them (see [`crate::tile::Artifact::DemWithBuffer`]).
+pub fn render_step_files(artifacts: &TileArtifacts) -> Vec<PathBuf> {
+    artifacts.paths(Stage::Render)
 }
 
-/// Removes the files the render step writes from `dir_path`, leaving any
-/// other file in place. The directories of its shapefiles can hold other
-/// files, which are kept.
-pub fn remove_render_step_files(dir_path: &Path) -> Result<()> {
-    remove_artifacts(dir_path, &render_step_files())?;
-    remove_shapefile_artifacts(dir_path, &ShapefileArtifact::paths_without_extension())
+/// Removes the files the render step writes, leaving any other file in
+/// place. The directories of its shapefiles can hold other files, which are
+/// kept.
+pub fn remove_render_step_files(artifacts: &TileArtifacts) -> Result<()> {
+    remove_artifacts(&render_step_files(artifacts))?;
+    for shapefile in ShapefileArtifact::ALL {
+        remove_shapefile_artifact(&artifacts.shapefile(shapefile))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -147,7 +150,10 @@ mod tests {
         tile::{ShapefileArtifact, Tile},
         vegetation::UndergrowthMode,
     };
-    use std::{collections::BTreeSet, path::Path};
+    use std::{
+        collections::BTreeSet,
+        path::{Path, PathBuf},
+    };
 
     /// The relative paths of the entries of `dir`, recursively.
     fn entries(dir: &Path) -> BTreeSet<String> {
@@ -214,18 +220,32 @@ mod tests {
         let after = entries(dir.path());
         let written: Vec<&String> = after.difference(&before).collect();
         assert!(written.contains(&&"full-map.png".to_owned()));
+        let artifacts = tile.artifacts();
+        let relative = |path: PathBuf| {
+            path.strip_prefix(dir.path())
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .replace('\\', "/")
+        };
+        let listed: Vec<String> = render_step_files(&artifacts)
+            .into_iter()
+            .map(relative)
+            .collect();
+        let shapefiles: Vec<String> = ShapefileArtifact::ALL
+            .into_iter()
+            .map(|shapefile| relative(artifacts.shapefile(shapefile).with_extension("")))
+            .collect();
         for path in &written {
-            let is_listed = render_step_files().contains(&path.as_str())
-                || ShapefileArtifact::paths_without_extension()
-                    .iter()
-                    .any(|shapefile| {
-                        path.strip_prefix(shapefile)
-                            .is_some_and(|extension| extension.starts_with('.'))
-                            || shapefile.starts_with(&format!("{path}/"))
-                    });
+            let is_listed = listed.contains(path)
+                || shapefiles.iter().any(|shapefile| {
+                    path.strip_prefix(shapefile.as_str())
+                        .is_some_and(|extension| extension.starts_with('.'))
+                        || shapefile.starts_with(&format!("{path}/"))
+                });
             assert!(is_listed, "`{path}` is not a render step file");
         }
-        remove_render_step_files(dir.path()).unwrap();
+        remove_render_step_files(&artifacts).unwrap();
         assert_eq!(entries(dir.path()), before);
     }
 }

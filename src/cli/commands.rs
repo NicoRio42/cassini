@@ -1,6 +1,6 @@
 //! The dispatch of the commands.
 
-use super::{Args, Commands, ConfigArgs, ShapefilesArgs};
+use super::{Args, Commands, ConfigArgs, LidarConfigArgs, ShapefilesArgs};
 use crate::{
     config::{default_config, get_config},
     error::Result,
@@ -45,6 +45,7 @@ pub fn run(args: Args) -> Result<()> {
             dem,
             vegetation: VegetationArgs { vegetation_layers },
             output_dir,
+            config: ConfigArgs { config },
             shapefiles: ShapefilesArgs { shapefiles },
             render,
             ocad,
@@ -58,6 +59,7 @@ pub fn run(args: Args) -> Result<()> {
                 vegetation_layers,
                 output_dir,
                 options: RenderOptions::new(&render, shapefiles, &ocad)?,
+                config_path: config,
             })?;
 
             let duration = start.elapsed();
@@ -69,7 +71,7 @@ pub fn run(args: Args) -> Result<()> {
             dem,
             vegetation: VegetationArgs { vegetation_layers },
             output_dir,
-            config: ConfigArgs { config },
+            config: LidarConfigArgs { config },
         } => {
             info!("LiDAR processing");
             let start = Instant::now();

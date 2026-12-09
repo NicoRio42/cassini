@@ -1,8 +1,8 @@
 use crate::{
     constants::BUFFER,
-    error::{CassiniError, Result, ResultContext, TileId},
+    error::{CassiniError, Result, ResultContext},
     raster::grid::{Compression, Grid, GridExtent, Sample},
-    tile::{Artifact, Tile},
+    tile::{Artifact, Tile, TileId},
 };
 use log::warn;
 use std::path::PathBuf;
@@ -57,8 +57,6 @@ fn mosaic<T: Sample>(
     artifact: Artifact,
     resolution: f64,
 ) -> Result<Grid<T>> {
-    let tif_filename = artifact.file_name();
-
     let tile_raster_path = tile.artifacts().path(artifact);
     let tile_raster = Grid::<T>::read_geotiff(&tile_raster_path)?;
     let nodata = tile_raster
@@ -72,7 +70,7 @@ fn mosaic<T: Sample>(
     drop(tile_raster);
 
     for neighbor_tile in neighbor_tiles {
-        let neighbor_raster_path = neighbor_tile.join(tif_filename);
+        let neighbor_raster_path = artifact.in_lidar_dir(neighbor_tile);
         if !neighbor_raster_path.exists() {
             warn!(
                 "Tile {}. Neighbor raster `{}` does not exist, skipping it",
