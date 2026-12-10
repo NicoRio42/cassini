@@ -162,12 +162,15 @@ fn draw_stripes(canvas: &mut Canvas, transform: &RenderTransform, stripes: Strip
     let (image_width, image_height) = (transform.width(), transform.height());
     let interval = transform.mm_to_px(stripes.line_width + stripes.spacing);
     let gap = transform.mm_to_px(stripes.spacing);
+    // The stripes that start in the image, also when they are less than a
+    // pixel apart, at a low DPI resolution.
+    let count = |size: u32| (size as f32 / interval).ceil() as u32;
     canvas.set_transparent_color();
     canvas.set_line_width(1.0);
 
     match stripes.direction {
         StripeDirection::Horizontal => {
-            for i in 0..image_height / interval as u32 {
+            for i in 0..count(image_height) {
                 let min_y = i as f32 * interval;
                 let max_y = min_y + gap;
 
@@ -181,7 +184,7 @@ fn draw_stripes(canvas: &mut Canvas, transform: &RenderTransform, stripes: Strip
             }
         }
         StripeDirection::Vertical => {
-            for i in 0..image_width / interval as u32 {
+            for i in 0..count(image_width) {
                 let min_x = i as f32 * interval;
                 let max_x = min_x + gap;
 
@@ -296,6 +299,11 @@ mod tests {
 
     /// A 100 m tile at 254 DPI, 1 pixel per metre.
     fn transform() -> RenderTransform {
+        transform_at(254.0)
+    }
+
+    /// The 100 m tile of [`transform`] at `dpi_resolution`.
+    fn transform_at(dpi_resolution: f32) -> RenderTransform {
         let tile = Tile {
             lidar_dir_path: "lidar".into(),
             render_dir_path: "render".into(),
@@ -305,7 +313,7 @@ mod tests {
             max_y: MIN_Y as i64 + 100,
         };
         let config = Config {
-            dpi_resolution: 254.0,
+            dpi_resolution,
             ..Config::default()
         };
         RenderTransform::for_tile(&tile, &config)
@@ -389,6 +397,34 @@ mod tests {
             // The contours above them, and the black lines above everything.
             assert_eq!(pixel(&map, 45.0, 50.0), BROWN);
             assert_eq!(pixel(&map, 45.0, 30.0), rgb(VECTOR_BLACK));
+        }
+    }
+
+    #[test]
+    fn stripes_less_than_a_pixel_apart_reach_the_edges_of_the_map() {
+        // 0.79 pixels between the marsh stripes, 0.88 between the
+        // undergrowth ones.
+        let transform = transform_at(50.0);
+        let (width, height) = (transform.width(), transform.height());
+        let rasters = RasterLayers {
+            vegetation: RgbaImage::from_pixel(width, height, YELLOW),
+            undergrowth: Some(RgbaImage::from_pixel(width, height, BROWN)),
+            contours: RgbaImage::new(width, height),
+            cliffs: RgbaImage::new(width, height),
+        };
+        let marsh = square(AreaSymbol::Marsh308, 0.0, 100.0);
+
+        let mut map = draw_map(&transform, rasters, &[marsh]).unwrap();
+
+        let map = image::load_from_memory(map.data().unwrap().as_bytes())
+            .unwrap()
+            .into_rgba8();
+        // The gaps, stroked 1 pixel wide, clear the whole marsh and
+        // undergrowth but antialiasing residue, down to the last row and
+        // column.
+        for (x, y, pixel) in map.enumerate_pixels() {
+            let off = pixel.0.iter().zip(YELLOW.0).map(|(a, b)| a.abs_diff(b));
+            assert!(off.max().unwrap() <= 8, "({x}, {y}): {pixel:?}");
         }
     }
 

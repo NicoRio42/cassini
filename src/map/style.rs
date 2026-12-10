@@ -209,7 +209,7 @@ const fn tunnel_wide_road(outer_width: f32, inner_width: f32) -> [LineStroke; 2]
     ]
 }
 
-/// The strokes the PNG map draws a line of `symbol` with, in order. None for
+/// The strokes the PNG map draws a line of `symbol` with, in order. Empty for
 /// the symbols drawn by a raster layer, or not drawn.
 pub const fn line_style(symbol: LineSymbol) -> &'static [LineStroke] {
     match symbol {
@@ -317,8 +317,8 @@ pub const fn line_style(symbol: LineSymbol) -> &'static [LineStroke] {
     }
 }
 
-/// How the PNG map draws an area of `symbol`, in order. None for the symbols
-/// drawn by a raster layer.
+/// How the PNG map draws an area of `symbol`, in order. Empty for the
+/// symbols drawn by a raster layer.
 pub const fn area_style(symbol: AreaSymbol) -> &'static [AreaPaint] {
     // Water hides the contours and the cliffs under it.
     const WATER: [AreaPaint; 3] = [
@@ -390,7 +390,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_symbols_draw_on_the_layers_above_the_rasters_they_erase() {
+    fn the_symbols_only_erase_the_raster_layers() {
         let strokes = LineSymbol::ALL
             .iter()
             .flat_map(|symbol| line_style(*symbol));

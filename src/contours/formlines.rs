@@ -63,7 +63,8 @@ fn matrix_origin(tile: &Tile) -> (f64, f64) {
 }
 
 /// The steepness of the terrain at each cell of an elevation matrix, indexed
-/// `[x][y]` as the matrix is. Zero within 6 cells of its edges.
+/// `[x][y]` as the matrix is. Zero in the first 6 and the last 9 cells of
+/// each axis.
 pub struct Steepness(Vec<Vec<f64>>);
 
 impl Steepness {
@@ -230,7 +231,7 @@ impl CulledContour {
     }
 
     /// The kept parts of a form line, each from the end of its first drawn
-    /// segment, as in Karttapullautin. None for a contour.
+    /// segment, as in Karttapullautin. Empty for a contour.
     pub fn formline_parts(&self) -> Vec<Vec<Point>> {
         if self.formline.is_none() {
             return vec![];
@@ -316,7 +317,7 @@ fn keep_formline_vertices(
         let yy = ((y_array[i] - ystart) / DEM_CELL_SIZE).floor();
         help[i] = steepness.is_gentle_around(xx as usize, yy as usize);
     }
-    for i in 5..(len - 6) {
+    for i in 5..len.saturating_sub(6) {
         let mut apu = 0;
         for j in (i - 5)..(i + 4) {
             if help[j] {
@@ -478,7 +479,7 @@ pub fn draw_contours(contours: &[CulledContour], transform: &RenderTransform) ->
                 linedist = 0.0
             }
             linedist += step;
-            if linedist > dashlength && i > 10 && i < x.len() - 11 {
+            if linedist > dashlength && i > 10 && i + 11 < x.len() {
                 let mut sum = 0.0;
                 for k in (i - 4)..(i + 6) {
                     sum += ((x[k - 1] - x[k]).powi(2) + (y[k - 1] - y[k]).powi(2)).sqrt()
@@ -500,7 +501,7 @@ pub fn draw_contours(contours: &[CulledContour], transform: &RenderTransform) ->
                     onegapdone = true;
                 }
             }
-            if !onegapdone && (i < x.len() - 9) && i > 6 {
+            if !onegapdone && i + 9 < x.len() && i > 6 {
                 gap = gaplength * 0.82;
                 onegapdone = true;
                 linedist = 0.0
@@ -823,6 +824,102 @@ mod tests {
             .collect();
         let y = vec![tile.min_y as f64 + 50.0; x.len()];
         (x, y)
+    }
+
+    /// The elevation matrix of [`tile`], flat but for a band from `start` to
+    /// `end` metres east of its west edge, rising 1 metre every 2 metres to
+    /// the east.
+    fn steep_band(start: f64, end: f64) -> Vec<Vec<f64>> {
+        let cells = (100 + 2 * BUFFER) / 2 + 2;
+        (0..cells)
+            .map(|x| {
+                let east = x as f64 * 2.0 - BUFFER as f64;
+                vec![(east.clamp(start, end) - start) * 0.5; cells]
+            })
+            .collect()
+    }
+
+    /// A closed form line of `vertices` vertices, plus the first one again,
+    /// around a circle of `radius` metres centred `east` metres east of the
+    /// west edge of [`tile`] and 50 metres north of its south edge.
+    fn ring(east: f64, radius: f64, vertices: usize) -> (Vec<f64>, Vec<f64>) {
+        let tile = tile();
+        let (center_x, center_y) = (tile.min_x as f64 + east, tile.min_y as f64 + 50.0);
+        (0..=vertices)
+            .map(|i| {
+                let angle = std::f64::consts::TAU * (i % vertices) as f64 / vertices as f64;
+                (
+                    center_x + radius * angle.cos(),
+                    center_y + radius * angle.sin(),
+                )
+            })
+            .unzip()
+    }
+
+    /// The kept parts of the form line (`x`, `y`) on `avg_alt`, as their
+    /// numbers of vertices.
+    fn kept_parts(avg_alt: &[Vec<f64>], (x, y): (Vec<f64>, Vec<f64>)) -> Vec<usize> {
+        let contours = cull_formlines(
+            &tile(),
+            avg_alt,
+            &Steepness::new(avg_alt),
+            vec![(x, y, 2.5)],
+        );
+        contours[0].formline_parts().iter().map(Vec::len).collect()
+    }
+
+    #[test]
+    fn joins_the_gaps_of_a_form_line_shorter_than_the_minimum_gap() {
+        let line = || line_across(-150, 250);
+        let whole = line().0.len() - 1;
+
+        // Steep from 34 to 66 m: the kept parts, extended by 17 vertices on
+        // each side, leave a gap shorter than 30 vertices, which is joined.
+        assert_eq!(kept_parts(&steep_band(30.0, 70.0), line()), [whole]);
+        // Steep from 4 to 96 m: a gap of 60 vertices.
+        let parts = kept_parts(&steep_band(0.0, 100.0), line());
+        assert_eq!(parts, [170, 170]);
+        assert_eq!(whole - parts.iter().sum::<usize>(), 60);
+    }
+
+    #[test]
+    fn keeps_a_small_ring_whole_if_any_part_of_it_is_kept() {
+        // Half of the ring is on the steep ground east of its centre.
+        let avg_alt = steep_band(50.0, 200.0);
+
+        // 121 vertices with the closing one.
+        assert_eq!(kept_parts(&avg_alt, ring(50.0, 30.0, 120)), [120]);
+        assert_eq!(kept_parts(&avg_alt, ring(50.0, 30.0, 121)), [110]);
+    }
+
+    #[test]
+    fn culls_and_draws_form_lines_of_a_few_vertices() {
+        let avg_alt = steep_band(0.0, 0.0);
+        let config = Config {
+            dpi_resolution: 600.0,
+            ..Config::default()
+        };
+        let transform = RenderTransform::for_tile(&tile(), &config);
+
+        for vertices in 1..=12 {
+            let (x, y) = line_across(0, vertices - 1);
+            let contours = cull_formlines(
+                &tile(),
+                &avg_alt,
+                &Steepness::new(&avg_alt),
+                vec![(x, y, 2.5)],
+            );
+            let drawn = draw_contours(&contours, &transform);
+
+            let parts: Vec<usize> = contours[0].formline_parts().iter().map(Vec::len).collect();
+            let expected = if vertices > 1 {
+                vec![vertices as usize - 1]
+            } else {
+                vec![]
+            };
+            assert_eq!(parts, expected, "{vertices} vertices");
+            assert_eq!(drawn.pixels().any(|pixel| pixel[3] > 0), vertices > 1);
+        }
     }
 
     #[test]

@@ -54,7 +54,6 @@ pub enum LidarStage {
 }
 
 /// The OCAD export of a batch to a single merged file.
-#[derive(Clone)]
 struct MergedOcadExport {
     template: Arc<OcdTemplate>,
     /// The tiles are exported in the coordinates of the merged file.
