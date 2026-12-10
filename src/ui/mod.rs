@@ -24,19 +24,23 @@ use std::{
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::{
-    config::Config,
+    config::{Config, DEFAULT_CONFIG_FILE},
     error::{CassiniError, Result, ResultContext},
-    projection::lambert93_to_wgs84,
+    files::{is_input_file, LAZ_EXTENSIONS},
+    geo::projection::lambert93_to_wgs84,
+    net::http,
+    pipeline::options::{BatchOptions, DEFAULT_BATCH_INPUT_DIR, DEFAULT_BATCH_OUTPUT_DIR},
+    tile::{Artifact, TileId},
 };
 use ign::{tiles_in_geometry, Geometry, IgnTile};
-use job::{BatchOptions, Job, JobInput};
+use job::{Job, JobInput};
 
 /// The directories of `batch`'s defaults, in the working directory.
-const INPUT_DIR: &str = "in";
-const OUTPUT_DIR: &str = "out";
+const INPUT_DIR: &str = DEFAULT_BATCH_INPUT_DIR;
+const OUTPUT_DIR: &str = DEFAULT_BATCH_OUTPUT_DIR;
 /// The configuration `batch` reads by default, which the page edits.
-const CONFIG_PATH: &str = "config.json";
-const MAP_FILE_NAME: &str = "full-map.png";
+const CONFIG_PATH: &str = DEFAULT_CONFIG_FILE;
+const MAP_FILE_NAME: &str = Artifact::FullMapPng.file_name();
 const MAX_BODY_SIZE: u64 = 10 << 20;
 
 const INDEX_HTML: &str = include_str!("assets/index.html");
@@ -64,12 +68,7 @@ pub fn run_ui(port: u16, open_browser: bool) -> Result<()> {
         .map(|address| address.port())
         .unwrap_or(port);
 
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        // Applies to each read of a response, not to a whole download.
-        .timeout(Duration::from_secs(60))
-        .build()
-        .context("could not create the HTTP client")?;
+    let client = http::client(Some(Duration::from_secs(10)), Duration::from_secs(60))?;
     let app = Arc::new(App {
         token: random_token(),
         hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
@@ -112,12 +111,7 @@ fn random_token() -> String {
 
 /// The error and its causes on one line.
 pub(crate) fn error_message(error: &CassiniError) -> String {
-    let mut message = error.to_string();
-    let mut source = std::error::Error::source(error);
-    while let Some(cause) = source {
-        message.push_str(&format!(": {cause}"));
-        source = cause.source();
-    }
+    let mut message = error.with_causes();
     if let CassiniError::Batch { failures, .. } = error {
         for failure in failures {
             message.push_str(&format!("; {}", error_message(failure)));
@@ -301,8 +295,8 @@ fn laz_files_in(dir: &Path) -> Vec<String> {
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|entry| is_input_file(&entry.path(), &LAZ_EXTENSIONS))
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.to_lowercase().ends_with(".laz"))
         .collect();
     files.sort();
     files
@@ -419,7 +413,12 @@ fn results(token: &str) -> Vec<ResultTile> {
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let [min_x, min_y, max_x, max_y] = tile_extent(&name)?;
+            let TileId {
+                min_x,
+                min_y,
+                max_x,
+                max_y,
+            } = TileId::from_dir_name(&name)?;
             let modified = fs::metadata(entry.path().join(MAP_FILE_NAME))
                 .and_then(|metadata| metadata.modified())
                 .ok()?
@@ -446,15 +445,6 @@ fn results(token: &str) -> Vec<ResultTile> {
     tiles
 }
 
-/// The extent in a tile directory name, `907000_6454000_908000_6455000`.
-fn tile_extent(name: &str) -> Option<[i64; 4]> {
-    let values: Vec<i64> = name
-        .split('_')
-        .map(|value| value.parse().ok())
-        .collect::<Option<_>>()?;
-    values.try_into().ok()
-}
-
 fn result_image(path: &str) -> Reply {
     let Some(name) = path
         .strip_prefix("/results/")
@@ -463,7 +453,7 @@ fn result_image(path: &str) -> Reply {
         return Reply::Error(404, "not found".to_owned());
     };
     // Only the tile directories of the output directory are served.
-    if tile_extent(name).is_none() {
+    if TileId::from_dir_name(name).is_none() {
         return Reply::Error(404, "not found".to_owned());
     }
     match File::open(Path::new(OUTPUT_DIR).join(name).join(MAP_FILE_NAME)) {
@@ -477,14 +467,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_tile_extents_from_output_directory_names_only() {
-        assert_eq!(
-            tile_extent("907000_6454000_908000_6455000"),
-            Some([907000, 6454000, 908000, 6455000])
-        );
-        assert_eq!(tile_extent("../907000_6454000_908000_6455000"), None);
-        assert_eq!(tile_extent("907000_6454000_908000"), None);
-        assert_eq!(tile_extent("merged-map.png"), None);
+    fn serves_tile_directory_names_only() {
+        assert!(TileId::from_dir_name("../907000_6454000_908000_6455000").is_none());
+        assert!(TileId::from_dir_name("907000_6454000_908000_6455000/..").is_none());
     }
 
     #[test]

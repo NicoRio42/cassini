@@ -2,6 +2,8 @@
 name = "cassini"
 version = "0.19.0"
 edition = "2021"
+# `<[T]>::as_chunks`. Clippy checks the standard library APIs against it.
+rust-version = "1.88"
 description = "A software that generates highly accurate topographic maps from LiDAR and Shapefile data."
 readme = "README.md"
 repository = "https://github.com/NicoRio42/cassini"
@@ -25,10 +27,10 @@ reqwest = { version = "0.13.5", default-features = false, features = [
     "rustls",
     "system-proxy",
 ] }
-httpdate = "0.3.2"
+httpdate = "1.0.3"
 log = "0.4.25"
 env_logger = "0.11"
-thiserror = "1.0.61"
+thiserror = "2.0"
 contour = "0.13"
 i_overlay = { version = "4.5", default-features = false }
 quick-xml = "0.42"

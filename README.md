@@ -16,6 +16,8 @@ Download the executable for your operating system from the [latest release](http
 
 ## Development
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks to run and the end-to-end procedure.
+
 Set up a Rust environment on your machine if you do not have one: [rustup](https://rustup.rs/)
 
 On Ubuntu, you might also need to install these libs:

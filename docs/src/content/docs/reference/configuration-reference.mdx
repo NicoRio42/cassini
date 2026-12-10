@@ -11,6 +11,23 @@ The following reference covers all supported configuration options in Cassini. B
 cassini config
 ```
 
+## Defaults
+
+{/* generated: configuration defaults */}
+
+| Option | Default |
+|---|---|
+| [`cliff_threshold_1`](#cliff-threshold-1) | `60.0` |
+| [`cliff_threshold_2`](#cliff-threshold-2) | `60.0` |
+| [`dpi_resolution`](#dpi-resolution) | `600.0` |
+| [`green_threshold_1`](#green-threshold-1) | `2.0` |
+| [`green_threshold_2`](#green-threshold-2) | `4.0` |
+| [`green_threshold_3`](#green-threshold-3) | `6.0` |
+| [`low_vegetation_density_threshold`](#low-vegetation-density-threshold) | `1.0` |
+| [`yellow_threshold`](#yellow-threshold) | `1.0` |
+
+{/* end generated */}
+
 ## Yellow threshold
 
 <p>
@@ -33,7 +50,7 @@ The number of points below which a one meter by one meter cell will be yellow ([
 <p>
 
 **Type:** `number`<br />
-**Default:** `1.0`
+**Default:** `2.0`
 
 </p>
 
@@ -41,7 +58,7 @@ The number of points above which a one meter by one meter cell will be light gre
 
 ```json
 {
-  "green_threshold_1": 1.0
+  "green_threshold_1": 2.0
 }
 ```
 
@@ -54,7 +71,7 @@ Default values are optimized for `merged` undergrowth mode (see [the `--undergro
 <p>
 
 **Type:** `number`<br />
-**Default:** `2.0`
+**Default:** `4.0`
 
 </p>
 
@@ -62,7 +79,7 @@ The number of points above which a one meter by one meter cell will be medium gr
 
 ```json
 {
-  "green_threshold_2": 2.0
+  "green_threshold_2": 4.0
 }
 ```
 
@@ -75,7 +92,7 @@ Default values are optimized for `merged` undergrowth mode (see [the `--undergro
 <p>
 
 **Type:** `number`<br />
-**Default:** `3.0`
+**Default:** `6.0`
 
 </p>
 
@@ -83,7 +100,7 @@ The number of points above which a one meter by one meter cell will be dark gree
 
 ```json
 {
-  "green_threshold_3": 3.0
+  "green_threshold_3": 6.0
 }
 ```
 

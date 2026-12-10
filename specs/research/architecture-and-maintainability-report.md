@@ -47,14 +47,14 @@ CLI
 
 The major components are:
 
-- [`src/main.rs`](../src/main.rs): CLI parsing and command dispatch.
+- [`src/cli/mod.rs`](../src/cli/mod.rs): CLI parsing and command dispatch.
 - [`src/lib.rs`](../src/lib.rs): public facade for single-tile, staged, and batch operations.
-- [`src/lidar.rs`](../src/lidar.rs): constructs and executes the PDAL pipeline.
-- [`src/render.rs`](../src/render.rs): top-level render orchestrator.
-- [`src/buffer.rs`](../src/buffer.rs) and [`src/dem.rs`](../src/dem.rs): GDAL-based raster preparation.
-- [`src/vegetation.rs`](../src/vegetation.rs), [`src/cliffs.rs`](../src/cliffs.rs), and the Pullautin modules: domain algorithms.
-- [`src/vectors.rs`](../src/vectors.rs) and [`src/map_renderer.rs`](../src/map_renderer.rs): feature classification and compositing.
-- [`src/batch.rs`](../src/batch.rs): discovery, neighbor calculation, threading, and merging.
+- [`src/lidar/mod.rs`](../src/lidar/mod.rs): constructs and executes the PDAL pipeline.
+- [`src/pipeline/render.rs`](../src/pipeline/render.rs): top-level render orchestrator.
+- [`src/raster/mosaic.rs`](../src/raster/mosaic.rs) and [`src/lidar/dem_with_buffer.rs`](../src/lidar/dem_with_buffer.rs): GDAL-based raster preparation.
+- [`src/vegetation/mod.rs`](../src/vegetation/mod.rs), [`src/cliffs/raster.rs`](../src/cliffs/raster.rs), and the Pullautin modules: domain algorithms.
+- [`src/vectors/mod.rs`](../src/vectors/mod.rs) and [`src/map/renderer.rs`](../src/map/renderer.rs): feature classification and compositing.
+- [`src/pipeline/batch.rs`](../src/pipeline/batch.rs): discovery, neighbor calculation, threading, and merging.
 - [`src/tile.rs`](../src/tile.rs): the central but minimal data model.
 
 ### Architectural strengths
@@ -76,7 +76,7 @@ Priority: critical
 
 The source contains approximately 70 `unwrap` calls, 52 `expect` calls, and 12 explicit panics. Public operations almost universally return `()`.
 
-More importantly, subprocess failures are often logged and execution continues. PDAL failure is logged in [`src/lidar.rs`](../src/lidar.rs), after which the caller can proceed into rendering. GDAL commands behave similarly in [`src/buffer.rs`](../src/buffer.rs) and [`src/dem.rs`](../src/dem.rs). The eventual error will commonly be a missing-file or decoder panic rather than the original command failure.
+More importantly, subprocess failures are often logged and execution continues. PDAL failure is logged in [`src/lidar/mod.rs`](../src/lidar/mod.rs), after which the caller can proceed into rendering. GDAL commands behave similarly in [`src/raster/mosaic.rs`](../src/raster/mosaic.rs) and [`src/lidar/dem_with_buffer.rs`](../src/lidar/dem_with_buffer.rs). The eventual error will commonly be a missing-file or decoder panic rather than the original command failure.
 
 Recommended changes:
 
@@ -90,7 +90,7 @@ Recommended changes:
 
 Priority: critical
 
-Image dimensions and most symbols use `config.dpi_resolution`, but contour coordinates repeatedly use the literal `600.0` in [`src/pullautin_contours_render.rs`](../src/pullautin_contours_render.rs). At non-default DPI, contour positions, widths, gaps, buffer offsets, and the configured canvas can disagree.
+Image dimensions and most symbols use `config.dpi_resolution`, but contour coordinates repeatedly use the literal `600.0` in [`src/contours/formlines.rs`](../src/contours/formlines.rs). At non-default DPI, contour positions, widths, gaps, buffer offsets, and the configured canvas can disagree.
 
 Move coordinate conversion into a tested `RenderTransform` type containing extent, DPI, scale, buffer, and Y-axis orientation. All renderers should use that single transform.
 
@@ -98,7 +98,7 @@ Move coordinate conversion into a tested `RenderTransform` type containing exten
 
 Priority: critical
 
-The chunk calculation in [`src/batch.rs`](../src/batch.rs) fails when:
+The chunk calculation in [`src/pipeline/batch.rs`](../src/pipeline/batch.rs) fails when:
 
 - `--threads 0` causes division by zero.
 - No LAZ files are found, producing `chunks(0)`.
@@ -122,7 +122,7 @@ Consequences include:
 - Failed stages can leave partial files that look reusable.
 - Render-only operation does not consistently clear stale outputs.
 
-There is a concrete stale-layer risk: only undergrowth mode 409 writes `undergrowth.png` in [`src/vegetation.rs`](../src/vegetation.rs), while the compositor enables undergrowth solely based on whether that file exists in [`src/map_renderer.rs`](../src/map_renderer.rs). Reusing an output directory with another mode can therefore overlay an old undergrowth layer.
+There is a concrete stale-layer risk: only undergrowth mode 409 writes `undergrowth.png` in [`src/vegetation/mod.rs`](../src/vegetation/mod.rs), while the compositor enables undergrowth solely based on whether that file exists in [`src/map/renderer.rs`](../src/map/renderer.rs). Reusing an output directory with another mode can therefore overlay an old undergrowth layer.
 
 Recommended changes:
 
@@ -160,7 +160,7 @@ Several modules are large:
 - `map_renderer.rs`: 554 lines.
 - `vectors.rs`: 384 lines.
 
-For example, [`src/vectors.rs`](../src/vectors.rs) simultaneously reads shapefiles, parses loosely typed OSM attributes, classifies ISOM symbols, performs coastline topology, and drives rendering.
+For example, [`src/vectors/mod.rs`](../src/vectors/mod.rs) simultaneously reads shapefiles, parses loosely typed OSM attributes, classifies ISOM symbols, performs coastline topology, and drives rendering.
 
 Split vector processing into:
 

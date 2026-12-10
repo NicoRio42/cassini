@@ -38,6 +38,75 @@ cassini process ./path/to/my/tile.laz
   </TabItem>
 </Tabs>
 
+### Usage
+
+{/* generated: cassini process --help */}
+
+```text
+Generate a map from a single LiDAR file
+
+Usage: cassini process [OPTIONS] <FILE_PATH>
+
+Arguments:
+  <FILE_PATH>
+          The path to the LiDAR file to process
+
+Options:
+      --dem <FILE>
+          A GeoTIFF DEM in Lambert-93 to use instead of computing the DEM from the ground points, such as an IGN MNT LiDAR HD tile
+
+      --vegetation-layers <VEGETATION_LAYERS>
+          How the vegetation points are sorted into the low, medium and high vegetation layers: by height above the ground, or by LiDAR classification
+
+          Possible values:
+          - height:      By height above the ground
+          - lidar-class: By the LiDAR classification
+
+          [default: height]
+
+  -o, --output-dir <OUTPUT_DIR>
+          The output directory for the processed LiDAR file
+
+          [default: tile]
+
+  -C, --config <CONFIG>
+          The path to the configuration file to use
+
+      --shapefiles <SHAPEFILES>
+          Path to a directory containing shapefiles to use instead of downloading from OpenStreetMap
+
+      --skip-vector
+          Skip the vector processing stage of the pipeline
+
+      --skip-520
+          Prevent the vector renderer to draw the 520 (area that shall not be entered) symbol
+
+      --undergrowth <UNDERGROWTH>
+          Undergrowth rendering mode
+
+          [default: merge]
+          [possible values: none, merge, 406, 409]
+
+      --debug-layers
+          Also write the raster layers of the map to PNG files next to the map: vegetation.png, undergrowth.png in the 409 undergrowth mode, contours.png and cliffs.png
+
+      --ocad
+          Also export the map as an OCAD 12 file (full-map.ocd, or merged-map.ocd for a batch)
+
+      --ocad-template <OCAD_TEMPLATE>
+          Path to an OCAD 12 file whose symbols to use for the OCAD export, instead of the built-in ISOM 2017-2 symbol set
+
+      --ocad-simplify <OCAD_SIMPLIFY>
+          Tolerance in meters for simplifying the vegetation areas and cliffs of the OCAD export, 0 to keep every traced vertex
+
+          [default: 0.5]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+{/* end generated */}
+
 ### Options
 
 #### `--output-dir` or `-o`
@@ -60,6 +129,16 @@ The output directory for the processed LiDAR file.
 </p>
 
 Optional path to a GeoTIFF <GlossaryLink slug="dem" /> in Lambert-93 to use instead of computing the <GlossaryLink slug="dem" /> from the ground points, such as an IGN MNT LiDAR HD tile (see [Use IGN DEMs](/guides/batch-mode#use-ign-dems)). It must overlap the tile, and Cassini warns if it leaves more than one of its cells' width of the tile uncovered, or if its cells are larger than half a meter, which gives stepped contours. Its cells that intersect the tile are copied to the output directory as `dem.tif`, on their own grid: a larger <GlossaryLink slug="dem" /> does not fill the buffer around the tile.
+
+#### `--config` or `-C`
+
+<p>
+
+**Type:** `string`<br />
+
+</p>
+
+The path to the configuration file to use. If omitted, Cassini uses `./config.json` when it exists, or the built-in defaults otherwise.
 
 #### `--shapefiles`
 
@@ -103,6 +182,46 @@ cassini lidar ./path/to/my/tile.laz
   </TabItem>
 </Tabs>
 
+### Usage
+
+{/* generated: cassini lidar --help */}
+
+```text
+Run only the LiDAR processing step for a single tile
+
+Usage: cassini lidar [OPTIONS] <FILE_PATH>
+
+Arguments:
+  <FILE_PATH>
+          The path to the LiDAR file to process
+
+Options:
+      --dem <FILE>
+          A GeoTIFF DEM in Lambert-93 to use instead of computing the DEM from the ground points, such as an IGN MNT LiDAR HD tile. The LiDAR file is then read for the vegetation only
+
+      --vegetation-layers <VEGETATION_LAYERS>
+          How the vegetation points are sorted into the low, medium and high vegetation layers: by height above the ground, or by LiDAR classification
+
+          Possible values:
+          - height:      By height above the ground
+          - lidar-class: By the LiDAR classification
+
+          [default: height]
+
+  -o, --output-dir <OUTPUT_DIR>
+          The output directory for the processed LiDAR file
+
+          [default: lidar]
+
+  -C, --config <CONFIG>
+          The path to a configuration file to check. The LiDAR processing step uses no configuration: the file only has to be valid
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+{/* end generated */}
+
 ### Options
 
 #### `--output-dir` or `-o`
@@ -134,7 +253,7 @@ Optional path to a GeoTIFF <GlossaryLink slug="dem" /> in Lambert-93 to use inst
 
 </p>
 
-The path to the configuration file to use. If omitted, Cassini uses `./config.json` when it exists, or the built-in defaults otherwise.
+The path to a configuration file to check. The <GlossaryLink slug="lidar" /> processing step uses no configuration: the option only fails if the file is not a valid configuration, so that a script can pass the same options to `lidar` and `render`.
 
 This subcommand also accepts the [`--vegetation-layers` option](#--vegetation-layers).
 
@@ -167,6 +286,35 @@ cassini render ./path/to/lidar/step/output/directory
 
   </TabItem>
 </Tabs>
+
+### Usage
+
+{/* generated: cassini render --help */}
+
+```text
+Run only the map generation step for a single tile
+
+Usage: cassini render [OPTIONS] <INPUT_DIR>
+
+Arguments:
+  <INPUT_DIR>  The path to the directory containing the output of the LiDAR processing step
+
+Options:
+  -C, --config <CONFIG>                The path to the configuration file to use
+  -o, --output-dir <OUTPUT_DIR>        The output directory for the processed LiDAR file [default: tile]
+  -n, --neighbors <NEIGHBORS>          A list of directories containing the output of the LiDAR processing step for neighboring tiles
+      --shapefiles <SHAPEFILES>        Path to a directory containing shapefiles to use instead of downloading from OpenStreetMap
+      --skip-vector                    Skip the vector processing stage of the pipeline
+      --skip-520                       Prevent the vector renderer to draw the 520 (area that shall not be entered) symbol
+      --undergrowth <UNDERGROWTH>      Undergrowth rendering mode [default: merge] [possible values: none, merge, 406, 409]
+      --debug-layers                   Also write the raster layers of the map to PNG files next to the map: vegetation.png, undergrowth.png in the 409 undergrowth mode, contours.png and cliffs.png
+      --ocad                           Also export the map as an OCAD 12 file (full-map.ocd, or merged-map.ocd for a batch)
+      --ocad-template <OCAD_TEMPLATE>  Path to an OCAD 12 file whose symbols to use for the OCAD export, instead of the built-in ISOM 2017-2 symbol set
+      --ocad-simplify <OCAD_SIMPLIFY>  Tolerance in meters for simplifying the vegetation areas and cliffs of the OCAD export, 0 to keep every traced vertex [default: 0.5]
+  -h, --help                           Print help
+```
+
+{/* end generated */}
 
 ### Options
 
@@ -222,6 +370,79 @@ cassini batch
 ```
 
 GeoTIFF <GlossaryLink slug="dem" label="DEMs" /> in this directory, such as IGN MNT LiDAR HD tiles, are used instead of computing the <GlossaryLink slug="dem" /> from the ground points: each one for the tile containing the centre of its extent (see [Use IGN DEMs](/guides/batch-mode#use-ign-dems)).
+
+### Usage
+
+{/* generated: cassini batch --help */}
+
+```text
+Process multiple LiDAR files at once
+
+Usage: cassini batch [OPTIONS] [INPUT_DIR]
+
+Arguments:
+  [INPUT_DIR]
+          The path to the directory containing the LiDAR files to process
+
+          [default: in]
+
+Options:
+  -C, --config <CONFIG>
+          The path to the configuration file to use
+
+  -o, --output-dir <OUTPUT_DIR>
+          The output directory for the processed LiDAR files
+
+          [default: out]
+
+  -t, --threads <THREADS>
+          Number of tiles processed in parallel in batch mode. LiDAR decompression also uses every CPU core, whatever this number
+
+          [default: 3]
+
+      --skip-lidar
+          Skip the LiDAR processing stage of the pipeline (only if you already ran cassini once with the same input files). The vegetation layers are those of that run
+
+      --vegetation-layers <VEGETATION_LAYERS>
+          How the vegetation points are sorted into the low, medium and high vegetation layers: by height above the ground, or by LiDAR classification
+
+          Possible values:
+          - height:      By height above the ground
+          - lidar-class: By the LiDAR classification
+
+          [default: height]
+
+      --skip-vector
+          Skip the vector processing stage of the pipeline
+
+      --skip-520
+          Prevent the vector renderer to draw the 520 (area that shall not be entered) symbol
+
+      --undergrowth <UNDERGROWTH>
+          Undergrowth rendering mode
+
+          [default: merge]
+          [possible values: none, merge, 406, 409]
+
+      --debug-layers
+          Also write the raster layers of the map to PNG files next to the map: vegetation.png, undergrowth.png in the 409 undergrowth mode, contours.png and cliffs.png
+
+      --ocad
+          Also export the map as an OCAD 12 file (full-map.ocd, or merged-map.ocd for a batch)
+
+      --ocad-template <OCAD_TEMPLATE>
+          Path to an OCAD 12 file whose symbols to use for the OCAD export, instead of the built-in ISOM 2017-2 symbol set
+
+      --ocad-simplify <OCAD_SIMPLIFY>
+          Tolerance in meters for simplifying the vegetation areas and cliffs of the OCAD export, 0 to keep every traced vertex
+
+          [default: 0.5]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+{/* end generated */}
 
 ### Options
 
@@ -283,17 +504,41 @@ Output a default config.json file, that you can edit to modify the map rendering
 cassini config
 ```
 
+{/* generated: cassini config */}
+
 ```json
 {
-  "yellow_threshold": 0.5,
-  "green_threshold_1": 0.2,
-  "green_threshold_2": 1.0,
-  "green_threshold_3": 2.0,
-  "cliff_threshold_1": 45.0,
-  "cliff_threshold_2": 55.0,
+  "yellow_threshold": 1.0,
+  "green_threshold_1": 2.0,
+  "green_threshold_2": 4.0,
+  "green_threshold_3": 6.0,
+  "low_vegetation_density_threshold": 1.0,
+  "cliff_threshold_1": 60.0,
+  "cliff_threshold_2": 60.0,
   "dpi_resolution": 600.0
 }
 ```
+
+{/* end generated */}
+
+## `cassini ui`
+
+Open a web page to select IGN LiDAR HD tiles on a map, download them with their <GlossaryLink slug="dem" label="DEMs" /> into `in`, and process them into `out` with `cassini batch`. The page sets the options of `batch` and the configuration, which it writes to `config.json`.
+
+{/* generated: cassini ui --help */}
+
+```text
+Open a web page to select IGN LiDAR HD tiles on a map, download them with their DEMs into `in`, and process them into `out`
+
+Usage: cassini ui [OPTIONS]
+
+Options:
+      --port <PORT>  The port of the local web server, 0 for any free port [default: 0]
+      --no-open      Don't open the web page in the default browser
+  -h, --help         Print help
+```
+
+{/* end generated */}
 
 ## `cassini upgrade`
 
@@ -311,10 +556,12 @@ When Cassini runs in a terminal, it checks in the background, at most once a day
 
 Print a help message:
 
-```
-A software that generates highly accurate topographic maps from LiDAR data. See documentation: https://cassini-map.com.
+{/* generated: cassini --help */}
 
-Usage: cassini [COMMAND]
+```text
+Cassini is a software that generates highly accurate topographic maps from LiDAR data and shapefile vector data in record times.
+
+Usage: cassini <COMMAND>
 
 Commands:
   process  Generate a map from a single LiDAR file
@@ -327,11 +574,16 @@ Commands:
   help     Print this message or the help of the given subcommand(s)
 
 Options:
-  -h, --help     Print help (see more with '--help')
-  -V, --version  Print version
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
 ```
 
-The help message is olso printed if cassini is called without any arguments.
+{/* end generated */}
+
+The help message is also printed if cassini is called without any arguments.
 
 ## `--vegetation-layers`
 
@@ -389,6 +641,16 @@ The undergrowth rendering mode. The possible values are:
 - `406`: Undergrowth is rendered as the [406 vegetation: slow running](https://omapwiki.orienteering.sport/symbols/406-vegetation-slow-running/) symbol.
 - `409`: Undergrowth is rendered as the [409 vegetation: walk, good visibility](https://omapwiki.orienteering.sport/symbols/409-vegetation-walk-good-visibility/) symbol.
 
+### `--debug-layers`
+
+<p>
+
+**Type:** `boolean`<br />
+
+</p>
+
+Also write the raster layers that `full-map.png` is drawn from to their own PNG files, next to it: `vegetation.png`, `undergrowth.png` in the `409` [undergrowth mode](#--undergrowth), `contours.png` and `cliffs.png`. Use it to inspect a layer on its own, or to compare the layers of two runs.
+
 ## OCAD export options
 
 The following options are available for the `process`, `render` and `batch` subcommands.
@@ -403,9 +665,9 @@ The following options are available for the `process`, `render` and `batch` subc
 
 Also export the map as an <GlossaryLink slug="ocad" /> 12 file, `full-map.ocd`, next to `full-map.png`. The file contains contours (101, 102), form lines (103), vegetation areas and the vector features (roads, paths, water, buildings...) as editable objects, clipped to the tile extent and georeferenced in RGF93 / Lambert-93.
 
-Vegetation is exported as 403 (rough open land), 406, 408 and 410 (vegetation: slow running, walk, fight) areas, plus 409 (vegetation: walk, good visibility) in the `409` [undergrowth mode](#--undergrowth). The areas follow the same thresholds as the PNG rendering, and are generalised with the ISOM 2017-2 minimum areas and widths: areas, holes and parts narrower than the minimum are merged into their surroundings. The green areas and 403 do not overlap and share the same boundary. 403 and 409 are left out under the green areas, but 409 may overlap 403, as `undergrowth.png` covers the yellow in `full-map.png`. Areas crossing the tile edge are measured whole, up to 50 m beyond it, so that neighbouring tiles keep or drop them alike. When the neighbouring tile is missing, they are measured as if they continued beyond the edge. As a result, the exported map is less green than `full-map.png`, whose small patches are below the ISOM minimums.
+Vegetation is exported as 403 (rough open land), 406, 408 and 410 (vegetation: slow running, walk, fight) areas, plus 409 (vegetation: walk, good visibility) in the `409` [undergrowth mode](#--undergrowth). The areas follow the same thresholds as the PNG rendering, and are generalised with the ISOM 2017-2 minimum areas and widths: areas, holes and parts narrower than the minimum are merged into their surroundings. The green areas and 403 do not overlap and share the same boundary. 403 and 409 are left out under the green areas, but 409 may overlap 403, as the undergrowth covers the yellow in `full-map.png`. Areas crossing the tile edge are measured whole, up to 50 m beyond it, so that neighbouring tiles keep or drop them alike. When the neighbouring tile is missing, they are measured as if they continued beyond the edge. As a result, the exported map is less green than `full-map.png`, whose small patches are below the ISOM minimums.
 
-Cliffs are exported from the cells steeper than [`cliff_threshold_1`](/reference/configuration-reference#cliff-threshold-1), the ones `cliffs.png` draws as dots: 3.5 m dots for the cells steeper than [`cliff_threshold_2`](/reference/configuration-reference#cliff-threshold-2), 2.5 m dots for the others. Both thresholds are 60 by default, so every dot is 3.5 m:
+Cliffs are exported from the cells steeper than [`cliff_threshold_1`](/reference/configuration-reference#cliff-threshold-1), the ones `full-map.png` draws as dots: 3.5 m dots for the cells steeper than [`cliff_threshold_2`](/reference/configuration-reference#cliff-threshold-2), 2.5 m dots for the others. Both thresholds are 60 by default, so every dot is 3.5 m:
 
 - Touching steep cells that fit in the 205 symbol, about 9 m across, and whose top stands at least 1 m above three quarters of the ground around them, are exported as a 205 (large boulder).
 - Where the dots merge into black wider than a 202 line drawn over 3.5 m dots, about 7 m, the black is exported as a 206 (gigantic boulder or rock pillar) area, when it is larger than the 205 symbol. Its outline follows the dots, so steep hillsides and dense groups of small cliffs are exported this way too.
@@ -444,12 +706,16 @@ Tolerance in meters for simplifying the boundaries of the exported vegetation ar
 
 ### `--help` or `-h`
 
-Same than `cassini help` or `cassini`
+Print the help of `cassini` or of a command. `-h` prints a summary. `cassini help <COMMAND>` is the same as `cassini <COMMAND> --help`. `cassini` without a command prints the summary to the error output.
 
 ### `--version` or `-V`
 
 Print the `cassini` version
 
+{/* generated: cassini --version */}
+
+```text
+cassini <version>
 ```
-cassini 0.4.0
-```
+
+{/* end generated */}

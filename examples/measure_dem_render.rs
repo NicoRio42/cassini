@@ -12,6 +12,7 @@
 //!   or, since the 1 m fallback, a cell whose 1 m block has some), and the
 //!   share filled by `fill_nodata`,
 //! - the cliff pixels of `cliffs.png` (pixels that are not transparent),
+//!   which a run with `--debug-layers` writes,
 //! - the length and number of lines of `contours-raw/contours-raw.shp` and
 //!   `contours/contours.shp`, per level and in all, clipped to the tile.
 //!
@@ -20,7 +21,7 @@
 //! for both with the relative change, and contour levels whose length changes
 //! by more than `--level-threshold` percent are listed.
 
-use cassini::grid::Grid;
+use cassini::raster::grid::Grid;
 use clap::Parser;
 use shapefile::{dbase::FieldValue, Shape};
 use std::{

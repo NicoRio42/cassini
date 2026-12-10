@@ -7,14 +7,19 @@ use std::{
 
 use crate::error::{CassiniError, Result, ResultContext};
 
-const DEFAULT_YELLOW_THRESHOLD: f32 = 1.; // Update the docs when modifying
-const DEFAULT_GREEN_THRESHOLD_1: f32 = 2.; // Update the docs when modifying
-const DEFAULT_GREEN_THRESHOLD_2: f32 = 4.; // Update the docs when modifying
-const DEFAULT_GREEN_THRESHOLD_3: f32 = 6.; // Update the docs when modifying
-const DEFAULT_LOW_VEGETATION_DENSITY_THRESHOLD: f32 = 1.; // Update the docs when modifying
-const DEFAULT_CLIFF_THRESHOLD_1: f32 = 60.; // Update the docs when modifying
-const DEFAULT_CLIFF_THRESHOLD_2: f32 = 60.; // Update the docs when modifying
-const DEFAULT_DPI_RESOLUTION: f32 = 600.0; // Update the docs when modifying
+/// The configuration file that the commands read by default, in the working
+/// directory, and that `cassini config` writes.
+pub const DEFAULT_CONFIG_FILE: &str = "config.json";
+
+// The docs are checked against these defaults, see `cli/reference.rs`.
+const DEFAULT_YELLOW_THRESHOLD: f32 = 1.;
+const DEFAULT_GREEN_THRESHOLD_1: f32 = 2.;
+const DEFAULT_GREEN_THRESHOLD_2: f32 = 4.;
+const DEFAULT_GREEN_THRESHOLD_3: f32 = 6.;
+const DEFAULT_LOW_VEGETATION_DENSITY_THRESHOLD: f32 = 1.;
+const DEFAULT_CLIFF_THRESHOLD_1: f32 = 60.;
+const DEFAULT_CLIFF_THRESHOLD_2: f32 = 60.;
+const DEFAULT_DPI_RESOLUTION: f32 = 600.0;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,19 +62,20 @@ impl Config {
         let raw_config = match config_path {
             Some(path) => fs::read_to_string(path)
                 .context(format!("could not read configuration `{}`", path.display()))?,
-            None => match fs::read_to_string("./config.json") {
+            None => match fs::read_to_string(DEFAULT_CONFIG_FILE) {
                 Ok(contents) => contents,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => "{}".to_owned(),
                 Err(error) => {
                     return Err(CassiniError::operation(
-                        "could not read configuration `./config.json`",
+                        format!("could not read configuration `./{DEFAULT_CONFIG_FILE}`"),
                         error,
                     ));
                 }
             },
         };
 
-        let path = config_path.unwrap_or_else(|| Path::new("./config.json"));
+        let default_path = Path::new(".").join(DEFAULT_CONFIG_FILE);
+        let path = config_path.unwrap_or(&default_path);
         let config: Self = serde_json::from_str(&raw_config).context(format!(
             "could not parse configuration `{}`",
             path.display()
@@ -135,9 +141,10 @@ pub fn get_config(config_path: Option<&Path>) -> Result<Config> {
 pub fn default_config() -> Result<()> {
     let json_string = serde_json::to_string_pretty(&Config::default())
         .context("could not serialize the default configuration")?;
-    let mut file = File::create("config.json").context("could not create `config.json`")?;
+    let mut file = File::create(DEFAULT_CONFIG_FILE)
+        .context(format!("could not create `{DEFAULT_CONFIG_FILE}`"))?;
     file.write_all(json_string.as_bytes())
-        .context("could not write `config.json`")?;
+        .context(format!("could not write `{DEFAULT_CONFIG_FILE}`"))?;
     Ok(())
 }
 
