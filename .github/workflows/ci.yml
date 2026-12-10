@@ -47,3 +47,18 @@ jobs:
           node-version: 22
       - name: Run the web UI tests
         run: node --test tests/ui.test.cjs
+
+  dependencies:
+    # A pull request from a branch of this repository is already checked on
+    # push.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # The advisories, licences, duplicates and sources of deny.toml. A new
+      # advisory fails the job without a change of the code: update the
+      # dependency, or ignore the advisory in deny.toml with the reason.
+      - name: Check the dependencies
+        uses: EmbarkStudios/cargo-deny-action@v2

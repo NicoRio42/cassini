@@ -6,6 +6,8 @@
 
 - **Upgrade command.** `cassini upgrade`, or `cassini update`, installs the latest version of Cassini, if it was installed with the install script. When Cassini runs in a terminal, it also checks in the background, at most once a day, whether there is a newer version, and suggests running `cassini upgrade` at the end of the command if there is. Set `CASSINI_NO_UPDATE_CHECK=1` to turn the check off. The Docker image doesn't check.
 - `process` takes `-C/--config`, like `lidar`, `render` and `batch`.
+- `--debug-layers` option of `process`, `render` and `batch`, to write the raster layers of the map to their own PNG files, as before (see below).
+- `batch` warns when its tiles are not all the same size: only the tiles of the same size, side by side on one grid, are mosaicked together.
 
 ### Fixed
 
@@ -13,9 +15,13 @@
 - **Cliffs and vegetation at their cells' centre.** The cliff dots and the open land around high vegetation are now drawn at the centre of their cells instead of their north-west corner, which moved them 0.25 m and 0.5 m south-east of where the OCAD export puts them. Each 1 m vegetation cell now covers exactly its own pixels, so tile edges no longer show a yellow line at some DPI resolutions, such as 720 or 1200. Cells were drawn up to 0.64 pixels too wide before, so green areas are slightly smaller: 3 to 8% fewer green pixels on the test tiles. Cliffs and the open land around high vegetation next to a tile are drawn across its edge, so they are whole in the merged map.
 - The tiles of a batch are processed in the same order on every run, so two runs give the same `merged-map.ocd`.
 - Downloads retry a response cut short, and a failed Overpass download no longer leaves an `.osm.part` file behind.
+- Updated dependencies, past 17 security advisories, among them some of the TLS library of the downloads.
+- A tile of a batch that panics no longer stops the tiles after it on its thread, and the error names that tile rather than the first tile of the thread.
 
 ### Changed
 
+- **Less memory for the map.** The render step no longer writes the layers of the map, `vegetation.png`, `undergrowth.png`, `contours.png` and `cliffs.png`, unless given `--debug-layers`: it keeps them in memory, and draws the vector symbols one layer at a time instead of on 13 full-size images at once. A 1 km tile at 600 DPI now needs about 180 MB instead of 330 MB, or 430 MB instead of 450 MB with `--ocad`, whose vectorization needs the most. The maps are unchanged.
+- **Batch scheduling.** Each of the `--threads` threads of `batch` takes the next tile as soon as it is done with the previous one, instead of a fixed share of the tiles: a slow tile no longer holds back the tiles after it, and every thread works. 4 tiles on 3 threads used to run on 2 threads only. More tiles processed at once need more memory: lower `--threads` if a batch runs out of it.
 - `cassini` without a command prints its help to the error output and exits with status 2, as for any other usage error, instead of exiting with status 0. The usage line now reads `cassini <COMMAND>`. In the help of `process` and `render`, `--shapefiles` comes before `--skip-vector`.
 
 ## 0.19.0

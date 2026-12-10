@@ -169,7 +169,7 @@ pub fn get_vegetation_features(
 
     if let Some(undergrowth) = &fields.undergrowth_409 {
         // ISOM does not combine 409 with the green screens. It may overlap
-        // 403, as undergrowth.png overlays the yellow in the PNG rendering
+        // 403, as the undergrowth layer overlays the yellow in the PNG map
         features.push(
             AreaSymbol::VegetationWalkGoodVisibility409,
             difference(

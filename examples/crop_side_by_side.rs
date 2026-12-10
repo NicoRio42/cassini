@@ -12,6 +12,9 @@
 //! the pixels that differ in red over a faded copy of `a`. Transparent images
 //! are drawn over white. The share of differing pixels of each row is
 //! printed.
+//!
+//! The layers of the map, such as `contours.png` and `cliffs.png`, are only
+//! written by a run with `--debug-layers`.
 
 use clap::Parser;
 use image::{Rgba, RgbaImage};

@@ -1,6 +1,7 @@
+use image::RgbaImage;
 use skia_safe::{
-    surfaces, Color, Data, EncodedImageFormat, Image, Paint, PaintCap, PaintStyle, Path,
-    PathEffect, PathFillType, Surface,
+    images, surfaces, AlphaType, Color, ColorType, Data, EncodedImageFormat, Image, ImageInfo,
+    Paint, PaintCap, PaintStyle, Path, PathEffect, PathFillType, Surface,
 };
 use std::fs::File;
 use std::io::Write;
@@ -29,16 +30,20 @@ impl Canvas {
             }
         })?;
         let path = Path::new();
-        let mut paint = Paint::default();
-        paint.set_color(Color::BLACK);
-        paint.set_anti_alias(true);
-        paint.set_stroke_width(1.0);
         surface.canvas().clear(0x00000000);
         Ok(Canvas {
             surface,
             path,
-            paint,
+            paint: Self::default_paint(),
         })
+    }
+
+    fn default_paint() -> Paint {
+        let mut paint = Paint::default();
+        paint.set_color(Color::BLACK);
+        paint.set_anti_alias(true);
+        paint.set_stroke_width(1.0);
+        paint
     }
 
     pub fn width(&self) -> i32 {
@@ -205,6 +210,38 @@ impl Canvas {
         self.surface.canvas().draw_image(image, (0, 0), None);
     }
 
+    /// A canvas of the size of `image`, with `image` drawn on it.
+    pub fn from_rgba(image: &RgbaImage) -> Result<Canvas> {
+        let mut canvas = Canvas::new(image.width() as i32, image.height() as i32)?;
+        canvas.draw_rgba(image)?;
+        Ok(canvas)
+    }
+
+    /// Draws `image`, whose pixels are not premultiplied by their alpha, at
+    /// the top-left corner.
+    pub fn draw_rgba(&mut self, image: &RgbaImage) -> Result<()> {
+        let (width, height) = (image.width() as i32, image.height() as i32);
+        let info = ImageInfo::new(
+            (width, height),
+            ColorType::RGBA8888,
+            AlphaType::Unpremul,
+            None,
+        );
+        let image =
+            images::raster_from_data(&info, Data::new_copy(image.as_raw()), info.min_row_bytes())
+                .ok_or_else(|| CassiniError::InvalidInput {
+                message: format!("could not draw a {width}x{height} image"),
+            })?;
+        self.draw_image(image);
+        Ok(())
+    }
+
+    /// Clears every pixel, and resets the paint, to draw anew.
+    pub fn clear(&mut self) {
+        self.surface.canvas().clear(Color::TRANSPARENT);
+        self.paint = Self::default_paint();
+    }
+
     #[inline]
     pub fn overlay(&mut self, other_canvas: &mut Canvas, x: f32, y: f32) {
         self.surface
@@ -269,6 +306,52 @@ mod tests {
                 .unwrap()
                 .into_rgba8();
         assert!(decoded.pixels().all(|pixel| pixel.0 == [12, 34, 56, 255]));
+    }
+
+    #[test]
+    fn draws_an_image_in_memory_as_decoded_from_png() {
+        // Transparent, translucent and opaque pixels.
+        let image = image::RgbaImage::from_fn(16, 16, |x, y| {
+            image::Rgba([
+                (x * 16) as u8,
+                (y * 16) as u8,
+                77,
+                ((x + 16 * y) * 17 % 256) as u8,
+            ])
+        });
+        let mut png = vec![];
+        image
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut decoded = Canvas::new(16, 16).unwrap();
+        decoded
+            .draw_image(skia_safe::Image::from_encoded(skia_safe::Data::new_copy(&png)).unwrap());
+
+        let mut in_memory = Canvas::from_rgba(&image).unwrap();
+
+        assert_eq!(
+            in_memory.data().unwrap().as_bytes(),
+            decoded.data().unwrap().as_bytes()
+        );
+    }
+
+    #[test]
+    fn a_cleared_canvas_is_a_new_one() {
+        let mut canvas = Canvas::new(8, 8).unwrap();
+        canvas.set_color_with_alpha((12, 34, 56), 100);
+        canvas.set_line_width(3.0);
+        canvas.set_dash(1.0, 1.0);
+        canvas.draw_polyline(&[(0.0, 0.0), (8.0, 8.0)]);
+
+        canvas.clear();
+        canvas.draw_polyline(&[(0.0, 8.0), (8.0, 0.0)]);
+
+        let mut new = Canvas::new(8, 8).unwrap();
+        new.draw_polyline(&[(0.0, 8.0), (8.0, 0.0)]);
+        assert_eq!(
+            canvas.data().unwrap().as_bytes(),
+            new.data().unwrap().as_bytes()
+        );
     }
 
     #[test]

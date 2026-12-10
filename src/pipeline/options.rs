@@ -66,6 +66,14 @@ pub struct RenderArgs {
     )]
     #[serde(with = "value_enum")]
     pub undergrowth: UndergrowthMode,
+
+    /// Not offered by the web interface.
+    #[arg(
+        long,
+        help = "Also write the raster layers of the map to PNG files next to the map: vegetation.png, undergrowth.png in the 409 undergrowth mode, contours.png and cliffs.png"
+    )]
+    #[serde(skip)]
+    pub debug_layers: bool,
 }
 
 /// The options of the OCAD export, for the `process`, `render` and `batch`
@@ -253,6 +261,8 @@ pub struct RenderOptions {
     pub skip_vector: bool,
     pub skip_520: bool,
     pub undergrowth_mode: UndergrowthMode,
+    /// Also write the raster layers of the map to PNG files.
+    pub debug_layers: bool,
     /// Shapefiles to use instead of the tile's OpenStreetMap data.
     pub shapefiles_dir: Option<PathBuf>,
     /// Also export the map to OCAD.
@@ -271,6 +281,7 @@ impl RenderOptions {
             skip_vector: render.skip_vector,
             skip_520: render.skip_520,
             undergrowth_mode: render.undergrowth,
+            debug_layers: render.debug_layers,
             shapefiles_dir,
             ocad: OcadOptions::load(ocad)?,
         })

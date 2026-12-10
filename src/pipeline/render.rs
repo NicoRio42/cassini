@@ -9,18 +9,22 @@ use crate::error::{CassiniError, Result, ResultContext};
 use crate::files::{remove_artifacts, remove_shapefile_artifact};
 use crate::geo::transform::RenderTransform;
 use crate::map::features::MapFeature;
-use crate::map::renderer::render_map_with_osm_vector_shapes;
+use crate::map::renderer::{render_map, RasterLayers};
 use crate::pipeline::options::RenderOptions;
 use crate::raster::grid::Grid;
 use crate::tile::{ShapefileArtifact, Stage, TileArtifacts, TileId};
 use crate::vectors::{get_map_features_from_osm_file, get_map_features_from_osm_shapefiles};
 use crate::vegetation::areas::get_vegetation_features;
 use crate::{
-    cliffs::features::get_cliff_features, cliffs::raster::render_cliffs,
-    lidar::dem_with_buffer::read_dem_with_buffer, tile::Tile, vegetation::render_vegetation,
+    cliffs::features::get_cliff_features,
+    cliffs::raster::render_cliffs,
+    lidar::dem_with_buffer::read_dem_with_buffer,
+    tile::Tile,
+    vegetation::{render_vegetation, VegetationRasters},
 };
+use image::RgbaImage;
 use log::info;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// Renders the tile to `full-map.png` from its filled DEM with buffer
@@ -47,13 +51,9 @@ pub fn render_tile_map(
     // even an optional layer that this run does not write.
     remove_render_step_files(&tile.artifacts())?;
 
-    let vegetation_rasters = render_vegetation(
-        tile,
-        neighbor_tiles,
-        &transform,
-        config,
-        &options.undergrowth_mode,
-    )?;
+    // The layers of the map are drawn once the features of the OCAD export
+    // are vectorized, which needs more memory than anything else.
+    let vegetation_rasters = VegetationRasters::read(tile, neighbor_tiles)?;
     let vegetation_features = match &options.ocad {
         Some(ocad) => get_vegetation_features(
             tile,
@@ -64,13 +64,11 @@ pub fn render_tile_map(
         )?,
         None => vec![],
     };
-    drop(vegetation_rasters);
 
     let dem_with_buffer = read_dem_with_buffer(tile)?;
     let raw_contours = create_raw_contours(tile, &dem_with_buffer)?;
     create_slopes(tile, &dem_with_buffer)?;
     let slopes = Grid::<f32>::read_geotiff(&tile.artifacts().slopes())?;
-    render_cliffs(tile, &slopes, &transform, config)?;
     let cliff_features = match &options.ocad {
         Some(ocad) => get_cliff_features(
             tile,
@@ -81,10 +79,29 @@ pub fn render_tile_map(
         )?,
         None => vec![],
     };
-    drop(slopes);
     drop(dem_with_buffer);
-    let contour_features =
+    let cliffs_image = render_cliffs(tile, &slopes, &transform, config);
+    drop(slopes);
+    let (contours_image, contour_features) =
         generate_contours_with_pullautin_algorithme(tile, raw_contours, &transform)?;
+    let vegetation_images = render_vegetation(
+        tile,
+        &vegetation_rasters,
+        &transform,
+        config,
+        &options.undergrowth_mode,
+    )?;
+    drop(vegetation_rasters);
+
+    let rasters = RasterLayers {
+        vegetation: vegetation_images.vegetation,
+        undergrowth: vegetation_images.undergrowth,
+        contours: contours_image,
+        cliffs: cliffs_image,
+    };
+    if options.debug_layers {
+        write_raster_layers(&tile.artifacts(), &rasters)?;
+    }
 
     info!("Tile {}. Rendering map to PNG", tile);
 
@@ -98,7 +115,7 @@ pub fn render_tile_map(
         vec![]
     };
 
-    render_map_with_osm_vector_shapes(tile, &transform, &osm_features)?;
+    render_map(tile, &transform, rasters, &osm_features)?;
 
     let world_file_path = tile.artifacts().full_map_pgw();
     transform
@@ -118,6 +135,22 @@ pub fn render_tile_map(
     features.extend(contour_features);
     features.extend(osm_features);
     Ok(Some(features))
+}
+
+/// Writes the raster layers of the map to their PNG files, for
+/// `--debug-layers`.
+fn write_raster_layers(artifacts: &TileArtifacts, rasters: &RasterLayers) -> Result<()> {
+    let write = |image: &RgbaImage, path: &Path| {
+        image
+            .save(path)
+            .context(format!("could not save `{}`", path.display()))
+    };
+    write(&rasters.vegetation, &artifacts.vegetation_png())?;
+    if let Some(undergrowth) = &rasters.undergrowth {
+        write(undergrowth, &artifacts.undergrowth_png())?;
+    }
+    write(&rasters.contours, &artifacts.contours_png())?;
+    write(&rasters.cliffs, &artifacts.cliffs_png())
 }
 
 /// The files the render step writes, but its shapefiles. The filled DEM is
@@ -208,6 +241,7 @@ mod tests {
             skip_vector: true,
             skip_520: false,
             undergrowth_mode: UndergrowthMode::Symbol406,
+            debug_layers: false,
             shapefiles_dir: None,
             ocad: None,
         };

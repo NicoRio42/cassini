@@ -24,8 +24,9 @@ impl fmt::Display for Stage {
     }
 }
 
-/// The extent of a tile, in Lambert-93 metres.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// The extent of a tile, in Lambert-93 metres. Tiles are ordered west to
+/// east, then south to north.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TileId {
     pub min_x: i64,
     pub min_y: i64,
@@ -150,13 +151,14 @@ artifacts! {
     MediumVegetationWithBuffer => "medium_vegetation_with_buffer.tif", dir: Render, stage: Render;
     /// The high vegetation density of the buffered tile.
     HighVegetationWithBuffer => "high_vegetation_with_buffer.tif", dir: Render, stage: Render;
-    /// The vegetation layer of the map.
+    /// The vegetation layer of the map, written with `--debug-layers`.
     VegetationPng => "vegetation.png", dir: Render, stage: Render;
-    /// The undergrowth layer of the map, in the 409 undergrowth mode.
+    /// The undergrowth layer of the map, in the 409 undergrowth mode, written
+    /// with `--debug-layers`.
     UndergrowthPng => "undergrowth.png", dir: Render, stage: Render;
-    /// The contour layer of the map.
+    /// The contour layer of the map, written with `--debug-layers`.
     ContoursPng => "contours.png", dir: Render, stage: Render;
-    /// The cliff layer of the map.
+    /// The cliff layer of the map, written with `--debug-layers`.
     CliffsPng => "cliffs.png", dir: Render, stage: Render;
     /// The map of the tile.
     FullMapPng => "full-map.png", dir: Render, stage: Render;

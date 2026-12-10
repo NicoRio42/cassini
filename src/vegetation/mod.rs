@@ -6,7 +6,7 @@ pub(crate) mod areas;
 use crate::{
     config::Config,
     constants::{BUFFER, VEGETATION_BLOCK_SIZE},
-    error::{CassiniError, Result, ResultContext},
+    error::{CassiniError, Result},
     geo::transform::RenderTransform,
     map::style::{GREEN_1, GREEN_2, GREEN_3, TRANSPARENT, WHITE, YELLOW},
     raster::grid::{Grid, GridExtent},
@@ -209,15 +209,41 @@ impl VegetationRasters {
     }
 }
 
-/// Renders `vegetation.png` (and `undergrowth.png` in 409 mode) and returns
-/// the buffered rasters it read, for the OCAD export to vectorize.
+/// The vegetation layers of the map.
+pub struct VegetationImages {
+    /// The vegetation, opaque, with the undergrowth in the 406 undergrowth
+    /// mode.
+    pub vegetation: RgbaImage,
+    /// The undergrowth, in the 409 undergrowth mode.
+    pub undergrowth: Option<RgbaImage>,
+}
+
+impl VegetationRasters {
+    /// Mosaics the vegetation densities of `tile` with those of its
+    /// `neighbor_tiles` into the rasters of the buffered tile, and returns
+    /// them.
+    pub fn read(tile: &Tile, neighbor_tiles: &[PathBuf]) -> Result<Self> {
+        let buffered = |artifact: Artifact| {
+            create_tif_with_buffer::<u8>(tile, neighbor_tiles, artifact, VEGETATION_BLOCK_SIZE)
+        };
+        let high = buffered(Artifact::HighVegetation)?;
+        Ok(VegetationRasters {
+            extent: high.extent(),
+            high: high.into(),
+            medium: buffered(Artifact::MediumVegetation)?.into(),
+            low: buffered(Artifact::LowVegetation)?.into(),
+        })
+    }
+}
+
+/// Draws the vegetation layers of the map from `rasters`.
 pub fn render_vegetation(
     tile: &Tile,
-    neighbor_tiles: &[PathBuf],
+    rasters: &VegetationRasters,
     transform: &RenderTransform,
     config: &Config,
     undergrowth_mode: &UndergrowthMode,
-) -> Result<VegetationRasters> {
+) -> Result<VegetationImages> {
     info!("Tile {}. Rendering vegetation", tile);
 
     let start = Instant::now();
@@ -226,24 +252,13 @@ pub fn render_vegetation(
     // The radius of the clearing of open land around high vegetation.
     let high_radius = (2.0 * VEGETATION_BLOCK_SIZE * pixels_per_metre).ceil() as i32;
 
-    let buffered = |artifact: Artifact| {
-        create_tif_with_buffer::<u8>(tile, neighbor_tiles, artifact, VEGETATION_BLOCK_SIZE)
-    };
-    let high = buffered(Artifact::HighVegetation)?;
-    let rasters = VegetationRasters {
-        extent: high.extent(),
-        high: high.into(),
-        medium: buffered(Artifact::MediumVegetation)?.into(),
-        low: buffered(Artifact::LowVegetation)?.into(),
-    };
-
     let (image_width, image_height) = (transform.width(), transform.height());
     let mut base_vegetation_img = RgbaImage::from_pixel(image_width, image_height, YELLOW);
     let mut green_vegetation_img = RgbaImage::from_pixel(image_width, image_height, TRANSPARENT);
     let mut undergrowth_vegetation_img =
         RgbaImage::from_pixel(image_width, image_height, TRANSPARENT);
 
-    let interior = vegetation_interior(tile, &rasters)?;
+    let interior = vegetation_interior(tile, rasters)?;
     // The clearings around the high vegetation of the cells next to the tile
     // reach into the image, for the open land across tile edges to be whole
     // in the merged map. The blurs need cells beyond the margin.
@@ -252,7 +267,7 @@ pub fn render_vegetation(
             as usize)
             .min(BUFFER - LOW_DENSITY_BLUR_RADIUS.max(MEDIUM_DENSITY_BLUR_RADIUS) - 1);
     let window = interior.expanded(margin);
-    let classification = classify_vegetation(&rasters, window, config, undergrowth_mode);
+    let classification = classify_vegetation(rasters, window, config, undergrowth_mode);
     let window_extent = rasters.window_extent(window);
     let is_in_tile = |x: usize, y: usize| {
         (margin..margin + interior.width).contains(&x)
@@ -304,38 +319,25 @@ pub fn render_vegetation(
         }
     }
 
-    match undergrowth_mode {
+    let undergrowth = match undergrowth_mode {
         UndergrowthMode::Symbol406 => {
             imageops::overlay(&mut base_vegetation_img, &undergrowth_vegetation_img, 0, 0);
+            None
         }
-        UndergrowthMode::Symbol409 => {
-            let undergrowth_output_path = tile.artifacts().undergrowth_png();
-
-            undergrowth_vegetation_img
-                .save(&undergrowth_output_path)
-                .context(format!(
-                    "could not save `{}`",
-                    undergrowth_output_path.display()
-                ))?;
-        }
-        UndergrowthMode::None | UndergrowthMode::Merge => {}
-    }
+        UndergrowthMode::Symbol409 => Some(undergrowth_vegetation_img),
+        UndergrowthMode::None | UndergrowthMode::Merge => None,
+    };
 
     imageops::overlay(&mut base_vegetation_img, &green_vegetation_img, 0, 0);
-    let vegetation_output_path = tile.artifacts().vegetation_png();
-
-    base_vegetation_img
-        .save(&vegetation_output_path)
-        .context(format!(
-            "could not save `{}`",
-            vegetation_output_path.display()
-        ))?;
 
     let duration = start.elapsed();
 
     info!("Tile {}. Vegetation rendered in {:.1?}", tile, duration);
 
-    Ok(rasters)
+    Ok(VegetationImages {
+        vegetation: base_vegetation_img,
+        undergrowth,
+    })
 }
 
 #[derive(Clone, Copy)]
