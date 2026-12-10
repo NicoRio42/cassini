@@ -11,7 +11,10 @@ use std::{ffi::OsString, num::NonZeroUsize, path::PathBuf, sync::Arc};
 
 use crate::{
     error::{CassiniError, Result},
-    ocad::{export::check_template, ocd::OcdTemplate},
+    ocad::{
+        export::{check_template, hide_raw_contours},
+        ocd::OcdTemplate,
+    },
 };
 
 pub use crate::{lidar::VegetationLayers, vegetation::UndergrowthMode};
@@ -98,9 +101,16 @@ pub struct OcadArgs {
         requires = "ocad",
         default_value_t = DEFAULT_OCAD_SIMPLIFY_TOLERANCE,
         value_parser = parse_simplify_tolerance,
-        help = "Tolerance in meters for simplifying the vegetation areas and cliffs of the OCAD export, 0 to keep every traced vertex"
+        help = "Tolerance in meters for simplifying the vegetation areas, cliffs and base map contours of the OCAD export, 0 to keep every traced vertex"
     )]
     pub ocad_simplify: f64,
+
+    #[arg(
+        long,
+        requires = "ocad",
+        help = "Export a base map for mappers to the OCAD file: the form lines whole, the contours every meter on symbol 101.002, hidden, and a slope image (slopes.png, or merged-map-slopes.png for a batch) as background map"
+    )]
+    pub ocad_base_map: bool,
 }
 
 fn parse_simplify_tolerance(value: &str) -> std::result::Result<f64, String> {
@@ -203,6 +213,7 @@ impl BatchOptions {
         if !self.ocad.ocad {
             self.ocad.ocad_template = None;
             self.ocad.ocad_simplify = DEFAULT_OCAD_SIMPLIFY_TOLERANCE;
+            self.ocad.ocad_base_map = false;
         }
         let template = self
             .ocad
@@ -296,9 +307,12 @@ impl RenderOptions {
 #[derive(Clone)]
 pub struct OcadOptions {
     pub template: Arc<OcdTemplate>,
-    /// Douglas–Peucker tolerance in metres for the vegetation areas and the
-    /// cliffs, 0 to keep every traced vertex.
+    /// Douglas–Peucker tolerance in metres for the vegetation areas, the
+    /// cliffs and the contours of the base map, 0 to keep every traced vertex.
     pub simplify_tolerance: f64,
+    /// Export a base map for mappers: the form lines whole, the contours
+    /// every metre and the slope image as background map.
+    pub base_map: bool,
 }
 
 impl OcadOptions {
@@ -309,11 +323,15 @@ impl OcadOptions {
             return Ok(None);
         }
 
-        let template = OcdTemplate::load(args.ocad_template.as_deref())?;
-        check_template(&template)?;
+        let mut template = OcdTemplate::load(args.ocad_template.as_deref())?;
+        check_template(&template, args.ocad_base_map)?;
+        if args.ocad_base_map {
+            hide_raw_contours(&mut template);
+        }
         Ok(Some(Self {
             template: Arc::new(template),
             simplify_tolerance: args.ocad_simplify,
+            base_map: args.ocad_base_map,
         }))
     }
 }
@@ -373,6 +391,7 @@ mod tests {
                 "ocad": false,
                 "ocad_template": null,
                 "ocad_simplify": 0.5,
+                "ocad_base_map": false,
             })
         );
         let mut value = value;
@@ -402,6 +421,7 @@ mod tests {
         let mut options = BatchOptions::default();
         options.ocad.ocad_template = Some(PathBuf::from("missing.ocd"));
         options.ocad.ocad_simplify = 2.0;
+        options.ocad.ocad_base_map = true;
         options.validate().unwrap();
         assert_eq!(options, BatchOptions::default());
 

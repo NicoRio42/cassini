@@ -39,6 +39,8 @@ pub enum LineSymbol {
     Contour101,
     IndexContour102,
     FormLine103,
+    // The contours every metre of the base map are only exported to OCAD
+    RawContour101_2,
     UncrossableBodyOfWaterBankLine301_4,
     CrossableWatercourse304,
     MinorSeasonalWaterChannel306,
@@ -57,10 +59,11 @@ pub enum LineSymbol {
 impl LineSymbol {
     /// Every line symbol. Add new variants here too, the OCAD export checks
     /// its template against the symbols of this list.
-    pub const ALL: [LineSymbol; 21] = [
+    pub const ALL: [LineSymbol; 22] = [
         LineSymbol::Contour101,
         LineSymbol::IndexContour102,
         LineSymbol::FormLine103,
+        LineSymbol::RawContour101_2,
         LineSymbol::UncrossableBodyOfWaterBankLine301_4,
         LineSymbol::CrossableWatercourse304,
         LineSymbol::MinorSeasonalWaterChannel306,

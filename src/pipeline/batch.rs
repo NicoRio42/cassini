@@ -12,11 +12,11 @@ use crate::{
     },
     net::overpass::download_osm_file_if_missing,
     ocad::export::{
-        get_batch_georeferencing, prepare_tile_for_merge, write_merged_ocd_file,
-        MERGED_OCD_FILE_NAME,
+        get_background_map, get_batch_georeferencing, prepare_tile_for_merge,
+        write_merged_ocd_file, MERGED_OCD_FILE_NAME,
     },
     ocad::ocd::{Georeferencing, OcdTemplate},
-    pipeline::merge::{merge_maps, MERGED_MAP_PREFIX},
+    pipeline::merge::{merge_maps, merge_slope_images, MERGED_MAP_PREFIX},
     pipeline::options::RenderOptions,
     pipeline::render::{remove_render_step_files, render_tile_map},
     raster::grid::GridExtent,
@@ -58,6 +58,8 @@ struct MergedOcadExport {
     template: Arc<OcdTemplate>,
     /// The tiles are exported in the coordinates of the merged file.
     georeferencing: Georeferencing,
+    /// The merged slope images are its background maps.
+    base_map: bool,
 }
 
 pub fn batch(request: BatchRequest) -> Result<()> {
@@ -96,6 +98,7 @@ pub fn batch(request: BatchRequest) -> Result<()> {
             Ok(MergedOcadExport {
                 template: ocad.template.clone(),
                 georeferencing: get_batch_georeferencing(&ocad.template, get_batch_extent(&tiles))?,
+                base_map: ocad.base_map,
             })
         })
         .transpose()?;
@@ -148,10 +151,19 @@ pub fn batch(request: BatchRequest) -> Result<()> {
     )?;
 
     if let Some(export) = &ocad_export {
+        let backgrounds = if export.base_map {
+            merge_slope_images(output_dir, &tiles, get_batch_extent(&tiles))?
+                .iter()
+                .map(|(path, extent)| get_background_map(path, extent))
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            vec![]
+        };
         write_merged_ocd_file(
             output_dir,
             &export.template,
             &export.georeferencing,
+            &backgrounds,
             tiles.iter().map(|tile| &tile.tile),
             seam_objects.into_iter().flatten().collect(),
         )?;

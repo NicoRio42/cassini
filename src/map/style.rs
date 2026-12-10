@@ -215,6 +215,8 @@ pub const fn line_style(symbol: LineSymbol) -> &'static [LineStroke] {
     match symbol {
         // Drawn by the contour raster.
         LineSymbol::Contour101 | LineSymbol::IndexContour102 | LineSymbol::FormLine103 => &[],
+        // Only exported to OCAD.
+        LineSymbol::RawContour101_2 => &[],
         // Drawn by the cliff raster.
         LineSymbol::Cliff202 => &[],
         LineSymbol::UncrossableBodyOfWaterBankLine301_4 => {

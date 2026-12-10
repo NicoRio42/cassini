@@ -9,8 +9,9 @@ use crate::{
     lidar::{
         generate_dem_and_vegetation_density_tiff_images_from_laz_file, read_tile_id, FilledDem,
     },
+    map::features::Extent,
     net::overpass::download_osm_file_if_missing,
-    ocad::export::write_ocd_file,
+    ocad::export::{get_background_map, write_ocd_file},
     pipeline::options::{RenderOptions, VegetationLayers},
     pipeline::render::{render_step_files, render_tile_map},
     tile::{get_extent_from_lidar_dir_path, Tile, TileArtifacts},
@@ -150,7 +151,8 @@ pub fn process_single_tile_render_step(request: &RenderRequest) -> Result<()> {
 }
 
 /// Renders a single tile from its `dem_with_buffer.tif`, and exports it to
-/// `full-map.ocd` when requested.
+/// `full-map.ocd` when requested, with its slope image as background map for
+/// the base map.
 fn render_and_export_tile(
     tile: &Tile,
     neighbor_tiles: &[PathBuf],
@@ -160,7 +162,20 @@ fn render_and_export_tile(
     let features = render_tile_map(tile, neighbor_tiles, options, config)?;
 
     match (&options.ocad, features) {
-        (Some(ocad), Some(features)) => write_ocd_file(tile, &ocad.template, &features),
+        (Some(ocad), Some(features)) => {
+            let backgrounds = if ocad.base_map {
+                let extent = Extent {
+                    min_x: tile.min_x as f64,
+                    min_y: tile.min_y as f64,
+                    max_x: tile.max_x as f64,
+                    max_y: tile.max_y as f64,
+                };
+                vec![get_background_map(&tile.artifacts().slopes_png(), &extent)?]
+            } else {
+                vec![]
+            };
+            write_ocd_file(tile, &ocad.template, &backgrounds, &features)
+        }
         _ => Ok(()),
     }
 }

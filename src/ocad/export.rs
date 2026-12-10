@@ -7,8 +7,8 @@ use crate::{
     },
     ocad::merge::{merge_tile_objects, take_interior_objects, Bounds, TileObjects},
     ocad::ocd::{
-        format_symbol_number, read_object_record, write_object_record, Georeferencing, ObjectKind,
-        OcdObject, OcdPoint, OcdTemplate, FLAG_HOLE,
+        format_symbol_number, read_object_record, write_object_record, BackgroundMap,
+        Georeferencing, ObjectKind, OcdObject, OcdPoint, OcdTemplate, FLAG_HOLE,
     },
     tile::Tile,
 };
@@ -25,6 +25,10 @@ use std::{
 /// The OCAD export of a batch, in the output directory.
 pub const MERGED_OCD_FILE_NAME: &str = "merged-map.ocd";
 
+/// The symbol of the contours every metre of the base map, which is not an
+/// ISOM symbol.
+const RAW_CONTOUR_SYMBOL: i32 = 101002;
+
 fn get_point_symbol_number(symbol: PointSymbol) -> i32 {
     match symbol {
         PointSymbol::LargeBoulder205 => 205000,
@@ -39,6 +43,7 @@ fn get_line_symbol_numbers(symbol: LineSymbol) -> &'static [i32] {
         LineSymbol::Contour101 => &[101000],
         LineSymbol::IndexContour102 => &[102000],
         LineSymbol::FormLine103 => &[103000],
+        LineSymbol::RawContour101_2 => &[RAW_CONTOUR_SYMBOL],
         LineSymbol::UncrossableBodyOfWaterBankLine301_4 => &[301004],
         LineSymbol::CrossableWatercourse304 => &[304000],
         LineSymbol::MinorSeasonalWaterChannel306 => &[306000],
@@ -89,16 +94,21 @@ fn get_area_symbol_numbers(symbol: AreaSymbol) -> AreaSymbolNumbers {
 }
 
 /// Every OCD symbol number the exporter can emit, with the kind of the
-/// objects it draws, sorted.
-fn get_exported_symbols() -> Vec<(i32, ObjectKind)> {
+/// objects it draws, sorted. Those of the base map only with `base_map`.
+fn get_exported_symbols(base_map: bool) -> Vec<(i32, ObjectKind)> {
     let mut symbols: Vec<(i32, ObjectKind)> = PointSymbol::ALL
         .iter()
         .map(|symbol| (get_point_symbol_number(*symbol), ObjectKind::Point))
-        .chain(LineSymbol::ALL.iter().flat_map(|symbol| {
-            get_line_symbol_numbers(*symbol)
+        .chain(
+            LineSymbol::ALL
                 .iter()
-                .map(|number| (*number, ObjectKind::Line))
-        }))
+                .filter(|symbol| base_map || **symbol != LineSymbol::RawContour101_2)
+                .flat_map(|symbol| {
+                    get_line_symbol_numbers(*symbol)
+                        .iter()
+                        .map(|number| (*number, ObjectKind::Line))
+                }),
+        )
         .chain(AreaSymbol::ALL.iter().flat_map(|symbol| {
             let numbers = get_area_symbol_numbers(*symbol);
             once((numbers.fill, ObjectKind::Area))
@@ -111,11 +121,12 @@ fn get_exported_symbols() -> Vec<(i32, ObjectKind)> {
     symbols
 }
 
-/// Fails when the template lacks a symbol the exporter can emit, or defines
-/// it with another type than the objects it draws, and warns
-/// when a fill symbol has a border, which would be drawn along the tile edge.
-pub fn check_template(template: &OcdTemplate) -> Result<()> {
-    template.check_symbols(&get_exported_symbols())?;
+/// Fails when the template lacks a symbol the exporter can emit, those of the
+/// base map included with `base_map`, or defines it with another type than
+/// the objects it draws, and warns when a fill symbol has a border, which
+/// would be drawn along the tile edge.
+pub fn check_template(template: &OcdTemplate, base_map: bool) -> Result<()> {
+    template.check_symbols(&get_exported_symbols(base_map))?;
 
     for symbol in AreaSymbol::ALL {
         let fill = get_area_symbol_numbers(symbol).fill;
@@ -130,15 +141,44 @@ pub fn check_template(template: &OcdTemplate) -> Result<()> {
     Ok(())
 }
 
+/// The image at `path`, covering `extent`, as a background map of an OCD file
+/// in the same directory.
+pub fn get_background_map(path: &Path, extent: &Extent) -> Result<BackgroundMap> {
+    let (width, _) = image::image_dimensions(path)
+        .context(format!("could not read the size of `{}`", path.display()))?;
+    let file_name = path
+        .file_name()
+        .expect("an image path has a file name")
+        .to_string_lossy()
+        .into_owned();
+    Ok(BackgroundMap {
+        file_name,
+        center_x: (extent.min_x + extent.max_x) / 2.0,
+        center_y: (extent.min_y + extent.max_y) / 2.0,
+        pixel_size: (extent.max_x - extent.min_x) / f64::from(width),
+    })
+}
+
+/// Hides the contours every metre of the base map in the files written from
+/// `template`: mappers show them when they need them.
+pub fn hide_raw_contours(template: &mut OcdTemplate) {
+    template.hide_symbol(RAW_CONTOUR_SYMBOL);
+}
+
 /// Line ends on either side of a tile edge closer than this, in metres, are
 /// joined in the merged OCAD file of a batch. Both tiles compute the lines
 /// crossing their common edge from the same data, so their ends coincide
 /// almost always.
 const SEAM_JOIN_TOLERANCE: f64 = 1.0;
 
-/// Writes `features`, clipped to the tile extent, to `full-map.ocd` in the
-/// tile's render directory.
-pub fn write_ocd_file(tile: &Tile, template: &OcdTemplate, features: &[MapFeature]) -> Result<()> {
+/// Writes `features`, clipped to the tile extent, and `backgrounds` to
+/// `full-map.ocd` in the tile's render directory.
+pub fn write_ocd_file(
+    tile: &Tile,
+    template: &OcdTemplate,
+    backgrounds: &[BackgroundMap],
+    features: &[MapFeature],
+) -> Result<()> {
     info!("Tile {}. Exporting map to OCAD", tile);
 
     let start = Instant::now();
@@ -148,7 +188,12 @@ pub fn write_ocd_file(tile: &Tile, template: &OcdTemplate, features: &[MapFeatur
     let objects = get_tile_objects(tile, &georeferencing, features)?.objects;
 
     let ocd_path = tile.artifacts().full_map_ocd();
-    template.write_file(&ocd_path, &georeferencing, objects.iter().map(Ok))?;
+    template.write_file(
+        &ocd_path,
+        &georeferencing,
+        backgrounds,
+        objects.iter().map(Ok),
+    )?;
 
     let duration = start.elapsed();
 
@@ -240,13 +285,14 @@ pub fn prepare_tile_for_merge(
 }
 
 /// Writes the objects of every tile of a batch, joined across the tile
-/// edges, to `merged-map.ocd` in `output_dir`: the objects `tiles` were
-/// prepared with by `prepare_tile_for_merge`, which are read back and removed
-/// one tile at a time, and `seam_objects`, which are merged.
+/// edges, and `backgrounds` to `merged-map.ocd` in `output_dir`: the objects
+/// `tiles` were prepared with by `prepare_tile_for_merge`, which are read
+/// back and removed one tile at a time, and `seam_objects`, which are merged.
 pub fn write_merged_ocd_file<'a>(
     output_dir: &Path,
     template: &OcdTemplate,
     georeferencing: &Georeferencing,
+    backgrounds: &[BackgroundMap],
     tiles: impl IntoIterator<Item = &'a Tile>,
     seam_objects: Vec<TileObjects>,
 ) -> Result<()> {
@@ -266,6 +312,7 @@ pub fn write_merged_ocd_file<'a>(
     template.write_file(
         &ocd_path,
         georeferencing,
+        backgrounds,
         spilled_paths
             .iter()
             .flat_map(|path| read_spilled_objects(path))
@@ -504,7 +551,7 @@ mod tests {
     fn built_in_template_defines_every_exported_symbol() {
         let template = OcdTemplate::load(None).unwrap();
 
-        check_template(&template).unwrap();
+        check_template(&template, true).unwrap();
         for symbol in AreaSymbol::ALL {
             let fill = get_area_symbol_numbers(symbol).fill;
             assert!(!template.has_border(fill), "{fill} has a border");
@@ -513,7 +560,7 @@ mod tests {
 
     #[test]
     fn exports_the_symbols_of_every_variant() {
-        let symbols = get_exported_symbols();
+        let symbols = get_exported_symbols(false);
         let numbers: Vec<i32> = symbols.iter().map(|(number, _)| *number).collect();
 
         for symbol in [
@@ -540,6 +587,9 @@ mod tests {
         // Lakes and buildings are exported without their bordered symbols
         assert!(!numbers.contains(&301000));
         assert!(!numbers.contains(&521002));
+        // The contours every metre only for the base map
+        assert!(!numbers.contains(&RAW_CONTOUR_SYMBOL));
+        assert!(get_exported_symbols(true).contains(&(RAW_CONTOUR_SYMBOL, ObjectKind::Line)));
     }
 
     #[test]
@@ -779,6 +829,7 @@ mod tests {
             &output_dir,
             &template,
             &georeferencing,
+            &[],
             &tiles,
             seam_objects,
         )

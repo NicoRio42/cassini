@@ -1,16 +1,21 @@
 //! The slopes of the filled DEM of the buffered tile, which the cliffs are
-//! drawn from.
+//! drawn from, and the slope image of the base map exported to OCAD.
 
 use crate::{
-    error::Result,
+    error::{Result, ResultContext},
+    geo::world_file::WorldFile,
     raster::grid::{Compression, Grid},
     tile::Tile,
 };
+use image::{GrayImage, Luma};
 use log::info;
 use std::time::Instant;
 
 /// The nodata value of `slopes.tif`, as `gdaldem slope` writes it.
 const SLOPE_NODATA: f32 = -9999.0;
+
+/// The slope from which the slope image is black, in degrees.
+const SLOPE_IMAGE_MAX_DEGREES: f32 = 45.0;
 
 /// Writes the slopes of the filled DEM of the buffered tile (`slopes.tif`).
 pub fn create_slopes(tile: &Tile, dem_with_buffer: &Grid<f32>) -> Result<()> {
@@ -30,6 +35,48 @@ pub fn create_slopes(tile: &Tile, dem_with_buffer: &Grid<f32>) -> Result<()> {
     );
 
     Ok(())
+}
+
+/// Writes the slope image of the tile (`slopes.png`) and its world file
+/// (`slopes.pgw`), from `slopes`, the slopes of the buffered tile: a pixel
+/// per cell, white on flat ground and darker on steeper ground, black from
+/// 45°, and white where the slope is unknown.
+pub fn write_slope_image(tile: &Tile, slopes: &Grid<f32>) -> Result<()> {
+    let image = slope_image(tile, slopes);
+    let png_path = tile.artifacts().slopes_png();
+    image
+        .save(&png_path)
+        .context(format!("could not save `{}`", png_path.display()))?;
+
+    let world_file = WorldFile {
+        pixel_size: slopes.resolution,
+        center_x: tile.min_x as f64 + slopes.resolution / 2.0,
+        center_y: tile.max_y as f64 - slopes.resolution / 2.0,
+    };
+    let pgw_path = tile.artifacts().slopes_pgw();
+    world_file
+        .write(&pgw_path)
+        .context(format!("could not create `{}`", pgw_path.display()))
+}
+
+/// The slope image of `tile`, cropped from `slopes`.
+fn slope_image(tile: &Tile, slopes: &Grid<f32>) -> GrayImage {
+    let cells = |meters: f64| (meters / slopes.resolution).round() as u32;
+    let first_col = cells(tile.min_x as f64 - slopes.min_x);
+    let first_row = cells(slopes.max_y - tile.max_y as f64);
+    GrayImage::from_fn(
+        cells((tile.max_x - tile.min_x) as f64),
+        cells((tile.max_y - tile.min_y) as f64),
+        |col, row| {
+            let slope = slopes.get((first_col + col) as usize, (first_row + row) as usize);
+            let steepness = if slopes.has_data(slope) {
+                (slope / SLOPE_IMAGE_MAX_DEGREES).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            Luma([(255.0 * (1.0 - steepness)).round() as u8])
+        },
+    )
 }
 
 /// The slope of `dem` in degrees, with Horn's method, as `gdaldem slope`
@@ -103,5 +150,29 @@ mod tests {
         let slopes = slopes_in_degrees(&dem);
         assert_eq!(slopes.get(2, 1), SLOPE_NODATA);
         assert_eq!(slopes.get(1, 1), expected);
+    }
+
+    #[test]
+    fn draws_the_slopes_of_the_tile_darker_where_steeper() {
+        let tile = Tile {
+            lidar_dir_path: "lidar".into(),
+            render_dir_path: "render".into(),
+            min_x: 1001,
+            min_y: 1997,
+            max_x: 1002,
+            max_y: 1999,
+        };
+        // The 2 x 4 cells of the tile, 2 cells from the north-west corner of
+        // the 6 x 8 cells of the grid.
+        let mut slopes = grid(6, 8, vec![90.0; 48]);
+        let tile_slopes = [0.0, 9.0, 22.5, 45.0, 60.0, -9999.0, 30.0, 1.0];
+        for (index, slope) in tile_slopes.into_iter().enumerate() {
+            slopes.set(2 + index % 2, 2 + index / 2, slope);
+        }
+
+        let image = slope_image(&tile, &slopes);
+
+        assert_eq!(image.dimensions(), (2, 4));
+        assert_eq!(image.into_raw(), [255, 204, 128, 0, 0, 255, 85, 249]);
     }
 }

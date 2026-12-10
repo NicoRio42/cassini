@@ -350,6 +350,17 @@ mod tests {
                 "symbols.ocd"
             ])
             .is_err());
+            assert!(Args::try_parse_from([
+                "cassini",
+                command,
+                "input",
+                "--ocad",
+                "--ocad-base-map"
+            ])
+            .is_ok());
+            assert!(
+                Args::try_parse_from(["cassini", command, "input", "--ocad-base-map"]).is_err()
+            );
         }
     }
 
@@ -430,6 +441,7 @@ mod tests {
         options.ocad.ocad = true;
         options.ocad.ocad_template = Some(PathBuf::from("-symbols.ocd"));
         options.ocad.ocad_simplify = 0.1;
+        options.ocad.ocad_base_map = true;
         let args: Vec<std::ffi::OsString> = ["input".into()]
             .into_iter()
             .chain(options.to_args())

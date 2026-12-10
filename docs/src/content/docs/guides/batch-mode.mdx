@@ -56,3 +56,17 @@ To also get a map you can edit in <GlossaryLink slug="ocad" />, add the `--ocad`
 ```sh frame="none"
 cassini batch --ocad
 ```
+
+### Base map for mappers
+
+A mapper redrawing the map in OCAD needs rawer data than the finished map. Add `--ocad-base-map` to get it in the OCAD file:
+
+- the form lines whole, instead of only where the terrain is gentle,
+- the contours every meter, extracted from a 1 m DEM without smoothing, on the purple symbol 101.002 "Raw contour". The symbol is hidden: show it in OCAD's symbol box when you need it,
+- the slope image, `merged-map-slopes.png` next to `merged-map.ocd`, white on flat ground and black from 45°, as a background map you can show or hide in OCAD.
+
+With your own symbol set (`--ocad-template`), it needs a 101.002 line symbol.
+
+```sh frame="none"
+cassini batch --ocad --ocad-base-map
+```

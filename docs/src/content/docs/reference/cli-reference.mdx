@@ -97,9 +97,12 @@ Options:
           Path to an OCAD 12 file whose symbols to use for the OCAD export, instead of the built-in ISOM 2017-2 symbol set
 
       --ocad-simplify <OCAD_SIMPLIFY>
-          Tolerance in meters for simplifying the vegetation areas and cliffs of the OCAD export, 0 to keep every traced vertex
+          Tolerance in meters for simplifying the vegetation areas, cliffs and base map contours of the OCAD export, 0 to keep every traced vertex
 
           [default: 0.5]
+
+      --ocad-base-map
+          Export a base map for mappers to the OCAD file: the form lines whole, the contours every meter on symbol 101.002, hidden, and a slope image (slopes.png, or merged-map-slopes.png for a batch) as background map
 
   -h, --help
           Print help (see a summary with '-h')
@@ -310,7 +313,8 @@ Options:
       --debug-layers                   Also write the raster layers of the map to PNG files next to the map: vegetation.png, undergrowth.png in the 409 undergrowth mode, contours.png and cliffs.png
       --ocad                           Also export the map as an OCAD 12 file (full-map.ocd, or merged-map.ocd for a batch)
       --ocad-template <OCAD_TEMPLATE>  Path to an OCAD 12 file whose symbols to use for the OCAD export, instead of the built-in ISOM 2017-2 symbol set
-      --ocad-simplify <OCAD_SIMPLIFY>  Tolerance in meters for simplifying the vegetation areas and cliffs of the OCAD export, 0 to keep every traced vertex [default: 0.5]
+      --ocad-simplify <OCAD_SIMPLIFY>  Tolerance in meters for simplifying the vegetation areas, cliffs and base map contours of the OCAD export, 0 to keep every traced vertex [default: 0.5]
+      --ocad-base-map                  Export a base map for mappers to the OCAD file: the form lines whole, the contours every meter on symbol 101.002, hidden, and a slope image (slopes.png, or merged-map-slopes.png for a batch) as background map
   -h, --help                           Print help
 ```
 
@@ -434,9 +438,12 @@ Options:
           Path to an OCAD 12 file whose symbols to use for the OCAD export, instead of the built-in ISOM 2017-2 symbol set
 
       --ocad-simplify <OCAD_SIMPLIFY>
-          Tolerance in meters for simplifying the vegetation areas and cliffs of the OCAD export, 0 to keep every traced vertex
+          Tolerance in meters for simplifying the vegetation areas, cliffs and base map contours of the OCAD export, 0 to keep every traced vertex
 
           [default: 0.5]
+
+      --ocad-base-map
+          Export a base map for mappers to the OCAD file: the form lines whole, the contours every meter on symbol 101.002, hidden, and a slope image (slopes.png, or merged-map-slopes.png for a batch) as background map
 
   -h, --help
           Print help (see a summary with '-h')

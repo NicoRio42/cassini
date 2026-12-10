@@ -1,14 +1,21 @@
 //! The merged map of a batch.
 
+use image::{imageops, GrayImage, Luma};
 use log::{info, warn};
-use std::{path::Path, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use crate::{
     config::Config,
     error::{CassiniError, Result, ResultContext},
-    geo::transform::{PixelGrid, PixelRect, RenderTransform},
-    map::canvas::Canvas,
-    tile::TileWithNeighbors,
+    geo::{
+        transform::{PixelGrid, PixelRect, RenderTransform},
+        world_file::WorldFile,
+    },
+    map::{canvas::Canvas, features::Extent},
+    tile::{Tile, TileWithNeighbors},
 };
 
 pub const MAX_MERGED_PIXEL_WIDTH_AND_HEIGHT: i64 = 15_000;
@@ -16,6 +23,11 @@ pub const MAX_MERGED_PIXEL_WIDTH_AND_HEIGHT: i64 = 15_000;
 /// The start of the names of the merged maps and of their world files, in
 /// the output directory of the batch.
 pub const MERGED_MAP_PREFIX: &str = "merged-map";
+
+/// The start of the names of the merged slope images of the base map and of
+/// their world files. It starts with [`MERGED_MAP_PREFIX`], so that a batch
+/// removes those of the previous one with the merged maps.
+const MERGED_SLOPES_PREFIX: &str = "merged-map-slopes";
 
 pub fn merge_maps(
     output_dir: &Path,
@@ -156,17 +168,186 @@ pub fn merge_maps(
     Ok(())
 }
 
+/// Merges the slope images of `tiles` (`slopes.png`) into images of at most
+/// [`MAX_MERGED_PIXEL_WIDTH_AND_HEIGHT`] pixels a side in `output_dir`,
+/// `merged-map-slopes.png`, or `merged-map-slopes-<n>.png` when there are
+/// several, with their world files, over `extent` (min x, min y, max x,
+/// max y). White where no tile is. Returns their paths and extents.
+pub fn merge_slope_images(
+    output_dir: &Path,
+    tiles: &[TileWithNeighbors],
+    (min_x, min_y, max_x, max_y): (i64, i64, i64, i64),
+) -> Result<Vec<(PathBuf, Extent)>> {
+    let Some(first_tile) = tiles.first().map(|twn| &twn.tile) else {
+        return Ok(vec![]);
+    };
+
+    info!("Merging slope images");
+    let start = Instant::now();
+
+    let first_path = first_tile.artifacts().slopes_png();
+    let (first_width, _) = image::image_dimensions(&first_path).context(format!(
+        "could not read the size of `{}`",
+        first_path.display()
+    ))?;
+    let pixel_size = (first_tile.max_x - first_tile.min_x) as f64 / f64::from(first_width);
+    let pixels = |meters: i64| (meters as f64 / pixel_size).round() as u32;
+
+    let (total_width, total_height) = (pixels(max_x - min_x), pixels(max_y - min_y));
+    let max_size = MAX_MERGED_PIXEL_WIDTH_AND_HEIGHT as u32;
+    let (cols, rows) = (
+        total_width.div_ceil(max_size),
+        total_height.div_ceil(max_size),
+    );
+    let is_single_chunk = cols * rows == 1;
+
+    let mut merged = vec![];
+    for row in 0..rows {
+        for col in 0..cols {
+            let (left, top) = (col * max_size, row * max_size);
+            let width = max_size.min(total_width - left);
+            let height = max_size.min(total_height - top);
+            let mut chunk = GrayImage::from_pixel(width, height, Luma([255]));
+
+            for twn in tiles {
+                let tile = &twn.tile;
+                let tile_left = pixels(tile.min_x - min_x);
+                let tile_top = pixels(max_y - tile.max_y);
+                let (tile_width, tile_height) = (
+                    pixels(tile.max_x - tile.min_x),
+                    pixels(tile.max_y - tile.min_y),
+                );
+                if tile_left >= left + width
+                    || tile_left + tile_width <= left
+                    || tile_top >= top + height
+                    || tile_top + tile_height <= top
+                {
+                    continue;
+                }
+                let image = read_slope_image(tile, (tile_width, tile_height))?;
+                imageops::replace(
+                    &mut chunk,
+                    &image,
+                    i64::from(tile_left) - i64::from(left),
+                    i64::from(tile_top) - i64::from(top),
+                );
+            }
+
+            let name = if is_single_chunk {
+                MERGED_SLOPES_PREFIX.to_owned()
+            } else {
+                format!("{MERGED_SLOPES_PREFIX}-{}", row * cols + col + 1)
+            };
+            let png_path = output_dir.join(format!("{name}.png"));
+            chunk
+                .save(&png_path)
+                .context(format!("could not save `{}`", png_path.display()))?;
+
+            let extent = Extent {
+                min_x: min_x as f64 + f64::from(left) * pixel_size,
+                min_y: max_y as f64 - f64::from(top + height) * pixel_size,
+                max_x: min_x as f64 + f64::from(left + width) * pixel_size,
+                max_y: max_y as f64 - f64::from(top) * pixel_size,
+            };
+            let world_file = WorldFile {
+                pixel_size,
+                center_x: extent.min_x + pixel_size / 2.0,
+                center_y: extent.max_y - pixel_size / 2.0,
+            };
+            let pgw_path = output_dir.join(format!("{name}.pgw"));
+            world_file
+                .write(&pgw_path)
+                .context(format!("could not create `{}`", pgw_path.display()))?;
+
+            merged.push((png_path, extent));
+        }
+    }
+
+    info!("Slope images merged in {:.1?}", start.elapsed());
+    Ok(merged)
+}
+
+/// The slope image of `tile`, which must be `size` pixels.
+fn read_slope_image(tile: &Tile, size: (u32, u32)) -> Result<GrayImage> {
+    let path = tile.artifacts().slopes_png();
+    let image = image::open(&path)
+        .context(format!("could not read `{}`", path.display()))?
+        .into_luma8();
+    if image.dimensions() != size {
+        return Err(CassiniError::InvalidArtifact {
+            path,
+            message: format!(
+                "the slope image is {}x{} pixels, but {}x{} are expected",
+                image.width(),
+                image.height(),
+                size.0,
+                size.1
+            ),
+        });
+    }
+    Ok(image)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::merge_maps;
+    use super::{merge_maps, merge_slope_images};
     use crate::{
         config::Config,
         error::CassiniError,
         geo::transform::{PixelGrid, RenderTransform},
         tile::{Tile, TileWithNeighbors},
     };
-    use image::{Rgba, RgbaImage};
+    use image::{GrayImage, Luma, Rgba, RgbaImage};
     use std::path::PathBuf;
+
+    #[test]
+    fn merges_the_slope_images_and_georeferences_them() {
+        let dir = tempfile::tempdir().unwrap();
+        // Two 10 m tiles side by side and one north of the west one, of 2 m
+        // pixels.
+        let tiles: Vec<TileWithNeighbors> = [(1000, 2000, 10), (1010, 2000, 20), (1000, 2010, 30)]
+            .into_iter()
+            .map(|(min_x, min_y, value)| {
+                let dir_path = dir.path().join(format!("{min_x}_{min_y}"));
+                std::fs::create_dir(&dir_path).unwrap();
+                GrayImage::from_pixel(5, 5, Luma([value]))
+                    .save(dir_path.join("slopes.png"))
+                    .unwrap();
+                TileWithNeighbors {
+                    laz_path: PathBuf::new(),
+                    dem_path: None,
+                    tile: Tile {
+                        lidar_dir_path: dir_path.clone(),
+                        render_dir_path: dir_path,
+                        min_x,
+                        min_y,
+                        max_x: min_x + 10,
+                        max_y: min_y + 10,
+                    },
+                    neighbors: vec![],
+                }
+            })
+            .collect();
+
+        let merged = merge_slope_images(dir.path(), &tiles, (1000, 2000, 1020, 2020)).unwrap();
+
+        assert_eq!(merged.len(), 1);
+        let (path, extent) = &merged[0];
+        assert_eq!(*path, dir.path().join("merged-map-slopes.png"));
+        assert_eq!(
+            (extent.min_x, extent.min_y, extent.max_x, extent.max_y),
+            (1000.0, 2000.0, 1020.0, 2020.0)
+        );
+        let image = image::open(path).unwrap().into_luma8();
+        assert_eq!(image.dimensions(), (10, 10));
+        // North-west, north-east where no tile is, south-west, south-east.
+        let corners = [(0, 0), (9, 0), (0, 9), (9, 9)].map(|(x, y)| image.get_pixel(x, y)[0]);
+        assert_eq!(corners, [30, 255, 10, 20]);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("merged-map-slopes.pgw")).unwrap(),
+            "2.0000000000\n0.0\n0.0\n-2.0000000000\n1001.000000\n2019.000000"
+        );
+    }
 
     #[test]
     fn merges_tiles_without_seams_and_georeferences_the_merged_map() {

@@ -1,8 +1,9 @@
 //! The render step of a tile: its map from the LiDAR output and the vector
 //! data.
 
-use crate::cliffs::slopes::create_slopes;
+use crate::cliffs::slopes::{create_slopes, write_slope_image};
 use crate::config::Config;
+use crate::contours::base_map::get_raw_contour_features;
 use crate::contours::extract::create_raw_contours;
 use crate::contours::generate_contours_with_pullautin_algorithme;
 use crate::error::{CassiniError, Result, ResultContext};
@@ -30,7 +31,9 @@ use std::time::Instant;
 /// Renders the tile to `full-map.png` from its filled DEM with buffer
 /// (`dem_with_buffer.tif`, see [`crate::tile::Artifact::DemWithBuffer`]),
 /// vegetation density rasters and vector data. Returns the map features to
-/// export when the OCAD export is requested.
+/// export when the OCAD export is requested. For the base map of the OCAD
+/// export, also writes the slope image of the tile, and returns the form
+/// lines whole and the contours every metre.
 pub fn render_tile_map(
     tile: &Tile,
     neighbor_tiles: &[PathBuf],
@@ -46,6 +49,7 @@ pub fn render_tile_map(
     }
 
     let transform = RenderTransform::for_tile(tile, config);
+    let base_map = options.ocad.as_ref().filter(|ocad| ocad.base_map);
 
     // Nothing of a previous render in the same directory may be left, not
     // even an optional layer that this run does not write.
@@ -67,8 +71,15 @@ pub fn render_tile_map(
 
     let dem_with_buffer = read_dem_with_buffer(tile)?;
     let raw_contours = create_raw_contours(tile, &dem_with_buffer)?;
+    let base_map_contour_features = match base_map {
+        Some(ocad) => get_raw_contour_features(tile, &dem_with_buffer, ocad.simplify_tolerance),
+        None => vec![],
+    };
     create_slopes(tile, &dem_with_buffer)?;
     let slopes = Grid::<f32>::read_geotiff(&tile.artifacts().slopes())?;
+    if base_map.is_some() {
+        write_slope_image(tile, &slopes)?;
+    }
     let cliff_features = match &options.ocad {
         Some(ocad) => get_cliff_features(
             tile,
@@ -82,8 +93,12 @@ pub fn render_tile_map(
     drop(dem_with_buffer);
     let cliffs_image = render_cliffs(tile, &slopes, &transform, config);
     drop(slopes);
-    let (contours_image, contour_features) =
-        generate_contours_with_pullautin_algorithme(tile, raw_contours, &transform)?;
+    let (contours_image, contour_features) = generate_contours_with_pullautin_algorithme(
+        tile,
+        raw_contours,
+        &transform,
+        base_map.is_some(),
+    )?;
     let vegetation_images = render_vegetation(
         tile,
         &vegetation_rasters,
@@ -133,6 +148,7 @@ pub fn render_tile_map(
     let mut features = vegetation_features;
     features.extend(cliff_features);
     features.extend(contour_features);
+    features.extend(base_map_contour_features);
     features.extend(osm_features);
     Ok(Some(features))
 }

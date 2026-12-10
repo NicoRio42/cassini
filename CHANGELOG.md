@@ -8,6 +8,7 @@
 - `process` takes `-C/--config`, like `lidar`, `render` and `batch`.
 - `--debug-layers` option of `process`, `render` and `batch`, to write the raster layers of the map to their own PNG files, as before (see below).
 - `batch` warns when its tiles are not all the same size: only the tiles of the same size, side by side on one grid, are mosaicked together.
+- **Base map for mappers.** `--ocad-base-map`, with `--ocad`, exports rawer data for mappers to redraw the map from: the form lines whole, the contours every meter without smoothing on the new hidden symbol 101.002 "Raw contour" of the built-in symbol set, and a slope image (`slopes.png`, or `merged-map-slopes.png` for a batch) as background map of the OCAD file. A symbol set given with `--ocad-template` needs a 101.002 line symbol. The contours every meter make the OCAD file about twice as large. The web interface offers it with the OCAD export.
 
 ### Fixed
 

@@ -145,6 +145,11 @@ artifacts! {
     Dem2mWithBuffer => "dem_2m_with_buffer.tif", dir: Render, stage: Render;
     /// The slopes of the filled DEM of the buffered tile, in degrees.
     Slopes => "slopes.tif", dir: Render, stage: Render;
+    /// The slope image of the tile, a background map of the base map exported
+    /// to OCAD.
+    SlopesPng => "slopes.png", dir: Render, stage: Render;
+    /// The world file of the slope image of the tile.
+    SlopesPgw => "slopes.pgw", dir: Render, stage: Render;
     /// The low vegetation density of the buffered tile.
     LowVegetationWithBuffer => "low_vegetation_with_buffer.tif", dir: Render, stage: Render;
     /// The medium vegetation density of the buffered tile.
@@ -324,6 +329,14 @@ impl<'a> TileArtifacts<'a> {
 
     pub fn slopes(&self) -> PathBuf {
         self.path(Artifact::Slopes)
+    }
+
+    pub fn slopes_png(&self) -> PathBuf {
+        self.path(Artifact::SlopesPng)
+    }
+
+    pub fn slopes_pgw(&self) -> PathBuf {
+        self.path(Artifact::SlopesPgw)
     }
 
     pub fn vegetation_png(&self) -> PathBuf {
