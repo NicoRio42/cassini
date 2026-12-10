@@ -425,6 +425,7 @@ mod tests {
             skip_vector: true,
             skip_520: true,
             undergrowth: UndergrowthMode::Symbol409,
+            debug_layers: false,
         };
         options.ocad.ocad = true;
         options.ocad.ocad_template = Some(PathBuf::from("-symbols.ocd"));

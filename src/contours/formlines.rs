@@ -1,433 +1,522 @@
+//! The contours and form lines of the map, ported from Karttapullautin: the
+//! steepness of the terrain, the culling of the form lines where it is
+//! steep, and the drawing of the contour layer.
+//!
+//! The numerical algorithm is Karttapullautin's, with its constants named.
+//! Its pixel lengths are those of a 600 DPI map, which the drawing scales to
+//! the DPI resolution.
+
 use image::RgbaImage;
 use imageproc::drawing::draw_line_segment_mut;
-use log::info;
-use shapefile::record::polyline::GenericPolyline;
-use shapefile::{Point, Polyline, Writer};
-use std::fs::{create_dir_all, File};
-use std::time::Instant;
+use shapefile::{Point, Polyline};
 
-use crate::contours::shapefile::{contour_table, ContourRecord};
 use crate::contours::smooth::SmoothedContour;
 use crate::geo::transform::RenderTransform;
 use crate::map::features::{LineSymbol, MapFeature};
-use crate::{constants::BUFFER, map::style::PURPLE};
 use crate::{
-    error::{Result, ResultContext},
-    map::style::{BROWN, TRANSPARENT},
-    tile::{ShapefileArtifact, Tile},
+    constants::BUFFER,
+    map::style::{BROWN, PURPLE, TRANSPARENT},
+    tile::Tile,
 };
 
+/// The cell size of the elevation matrix, in metres.
+const DEM_CELL_SIZE: f64 = 2.0;
+/// The steepness under which the form lines are kept
+/// (`formlinesteepness`).
+const FORMLINE_STEEPNESS: f64 = 0.37;
+/// How many vertices each kept part of a form line is extended by, on each
+/// side (`formlineaddition`).
+const FORMLINE_ADDITION: f64 = 17.;
+/// The gaps between the kept parts of a form line shorter than this many
+/// vertices are kept too (`minimumgap`).
+const MINIMUM_GAP: u32 = 30;
+/// A closed form line of fewer vertices is kept whole if any part of it is.
+const SMALL_RING_VERTICES: usize = 122;
+/// The length of the dashes of the form lines, in pixels at 600 DPI
+/// (`dashlength`).
+const DASH_LENGTH_600_DPI: f64 = 60.;
+/// The length of the gaps between the dashes, in pixels at 600 DPI
+/// (`gaplength`).
+const GAP_LENGTH_600_DPI: f64 = 12.;
+/// How much wider each side of a form line is drawn than
+/// [`half_stroke_width_600_dpi`], in pixels at 600 DPI.
+const FORMLINE_PADDING_600_DPI: f64 = 0.5;
+
+/// Half the width of the stroke of `symbol`, in pixels at 600 DPI
+/// (`curvew`): 7 pixels, or 0.3 mm, for a contour.
+fn half_stroke_width_600_dpi(symbol: LineSymbol) -> f64 {
+    match symbol {
+        LineSymbol::IndexContour102 => 3.5,
+        LineSymbol::FormLine103 => 1.5,
+        _ => 2.0,
+    }
+}
+
+/// The world coordinates of the cell `[0][0]` of the elevation matrix of
+/// `tile` (see [`crate::contours::smooth::get_elevation_matrix_from_dem`]),
+/// whose `y` axis points north.
+fn matrix_origin(tile: &Tile) -> (f64, f64) {
+    (
+        (tile.min_x - BUFFER as i64) as f64,
+        (tile.min_y - BUFFER as i64) as f64,
+    )
+}
+
+/// The steepness of the terrain at each cell of an elevation matrix, indexed
+/// `[x][y]` as the matrix is. Zero in the first 6 and the last 9 cells of
+/// each axis.
+pub struct Steepness(Vec<Vec<f64>>);
+
+impl Steepness {
+    /// The steepness of the elevation matrix `avg_alt`, which has a row and
+    /// a column of padding at its end.
+    // The index loops are kept as in Karttapullautin, to compare with its code.
+    #[allow(clippy::needless_range_loop)]
+    pub fn new(avg_alt: &[Vec<f64>]) -> Self {
+        let sxmax = avg_alt.len() - 2;
+        let symax = avg_alt[0].len() - 2;
+        let mut steepness = vec![vec![0.0f64; symax + 2]; sxmax + 2];
+
+        for i in 6..(sxmax - 7) {
+            for j in 6..(symax - 7) {
+                let mut det: f64 = 0.0;
+                let mut high: f64 = f64::MIN;
+
+                let xyz_i_m4_j = avg_alt[i - 4][j];
+                let xyz_i_j = avg_alt[i][j];
+                let xyz_i_4_j = avg_alt[i + 4][j];
+                let xyz_i_j_m4 = avg_alt[i][j - 4];
+                let xyz_i_j_4 = avg_alt[i][j + 4];
+                let xyz_i_m4_j_m4 = avg_alt[i - 4][j - 4];
+                let xyz_i_4_j_4 = avg_alt[i + 4][j + 4];
+                let xyz_i_m4_j_4 = avg_alt[i - 4][j + 4];
+                let xyz_i_4_j_m4 = avg_alt[i + 4][j - 4];
+
+                let mut temp = (xyz_i_m4_j - xyz_i_j).abs() / 4.0;
+                let temp2 = (xyz_i_j - xyz_i_4_j).abs() / 4.0;
+                let det2 = (xyz_i_j - 0.5 * (xyz_i_m4_j + xyz_i_4_j)).abs()
+                    - 0.05 * (xyz_i_m4_j - xyz_i_4_j).abs();
+                let mut porr = (((avg_alt[i - 6][j] - avg_alt[i + 6][j]) / 12.0).abs()
+                    - ((avg_alt[i - 3][j] - avg_alt[i + 3][j]) / 6.0).abs())
+                .abs();
+
+                if det2 > det {
+                    det = det2;
+                }
+                if temp2 < temp {
+                    temp = temp2;
+                }
+                if temp > high {
+                    high = temp;
+                }
+
+                let mut temp = (xyz_i_j_m4 - xyz_i_j).abs() / 4.0;
+                let temp2 = (xyz_i_j - xyz_i_j_m4).abs() / 4.0;
+                let det2 = (xyz_i_j - 0.5 * (xyz_i_j_m4 + xyz_i_j_4)).abs()
+                    - 0.05 * (xyz_i_j_m4 - xyz_i_j_4).abs();
+                let porr2 = (((avg_alt[i][j - 6] - avg_alt[i][j + 6]) / 12.0).abs()
+                    - ((avg_alt[i][j - 3] - avg_alt[i][j + 3]) / 6.0).abs())
+                .abs();
+
+                if porr2 > porr {
+                    porr = porr2;
+                }
+                if det2 > det {
+                    det = det2;
+                }
+                if temp2 < temp {
+                    temp = temp2;
+                }
+                if temp > high {
+                    high = temp;
+                }
+
+                let mut temp = (xyz_i_m4_j_m4 - xyz_i_j).abs() / 5.6;
+                let temp2 = (xyz_i_j - xyz_i_4_j_4).abs() / 5.6;
+                let det2 = (xyz_i_j - 0.5 * (xyz_i_m4_j_m4 + xyz_i_4_j_4)).abs()
+                    - 0.05 * (xyz_i_m4_j_m4 - xyz_i_4_j_4).abs();
+                let porr2 = (((avg_alt[i - 6][j - 6] - avg_alt[i + 6][j + 6]) / 17.0).abs()
+                    - ((avg_alt[i - 3][j - 3] - avg_alt[i + 3][j + 3]) / 8.5).abs())
+                .abs();
+
+                if porr2 > porr {
+                    porr = porr2;
+                }
+                if det2 > det {
+                    det = det2;
+                }
+                if temp2 < temp {
+                    temp = temp2;
+                }
+                if temp > high {
+                    high = temp;
+                }
+
+                let mut temp = (xyz_i_m4_j_4 - xyz_i_j).abs() / 5.6;
+                let temp2 = (xyz_i_j - xyz_i_4_j_m4).abs() / 5.6;
+                let det2 = (xyz_i_j - 0.5 * (xyz_i_4_j_m4 + xyz_i_m4_j_4)).abs()
+                    - 0.05 * (xyz_i_4_j_m4 - xyz_i_m4_j_4).abs();
+                let porr2 = (((avg_alt[i + 6][j - 6] - avg_alt[i - 6][j + 6]) / 17.0).abs()
+                    - ((avg_alt[i + 3][j - 3] - avg_alt[i - 3][j + 3]) / 8.5).abs())
+                .abs();
+
+                if porr2 > porr {
+                    porr = porr2;
+                }
+                if det2 > det {
+                    det = det2;
+                }
+                if temp2 < temp {
+                    temp = temp2;
+                }
+                if temp > high {
+                    high = temp;
+                }
+
+                let mut val = 12.0 * high / (1.0 + 8.0 * det);
+                if porr > 0.25 * 0.67 / (0.3 + FORMLINE_STEEPNESS) {
+                    val = 0.01;
+                }
+                if high > val {
+                    val = high;
+                }
+
+                steepness[i][j] = val;
+            }
+        }
+
+        Self(steepness)
+    }
+
+    /// Whether the terrain is gentle enough for a form line at one of the
+    /// 4 cells whose south-west one is `[x][y]`.
+    fn is_gentle_around(&self, x: usize, y: usize) -> bool {
+        let steepness = &self.0;
+        steepness[x][y] < FORMLINE_STEEPNESS
+            || steepness[x][y + 1] < FORMLINE_STEEPNESS
+            || steepness[x + 1][y] < FORMLINE_STEEPNESS
+            || steepness[x + 1][y + 1] < FORMLINE_STEEPNESS
+    }
+}
+
+/// A smoothed contour with its symbol, and the vertices kept if it is a
+/// form line, in world coordinates.
+pub struct CulledContour {
+    pub symbol: LineSymbol,
+    pub elevation: f64,
+    /// Whether it closes around lower ground, which draws it purple.
+    pub depression: bool,
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
+    /// The vertices kept, for a form line.
+    formline: Option<KeptVertices>,
+}
+
+/// The vertices of a form line that are kept, where the terrain is gentle.
+struct KeptVertices {
+    /// Whether each vertex is kept (`help2`).
+    kept: Vec<bool>,
+    /// Whether the form line is a small ring kept whole (`smallringtest`),
+    /// whatever `kept` says.
+    whole_ring: bool,
+}
+
+impl CulledContour {
+    /// Whether the segment from the vertex `index - 1` to the vertex `index`
+    /// is drawn.
+    fn is_drawn(&self, index: usize) -> bool {
+        self.formline
+            .as_ref()
+            .is_none_or(|formline| formline.whole_ring || formline.kept[index])
+    }
+
+    /// The kept parts of a form line, each from the end of its first drawn
+    /// segment, as in Karttapullautin. Empty for a contour.
+    pub fn formline_parts(&self) -> Vec<Vec<Point>> {
+        if self.formline.is_none() {
+            return vec![];
+        }
+        let mut parts = vec![];
+        let mut part: Option<Vec<Point>> = None;
+        for index in 1..self.x.len() {
+            if self.is_drawn(index) {
+                part.get_or_insert_with(Vec::new)
+                    .push(Point::new(self.x[index], self.y[index]));
+            } else if let Some(part) = part.take() {
+                parts.push(part);
+            }
+        }
+        parts.extend(part);
+        parts
+    }
+
+    /// The contour as a map feature, if it is not a form line, whose parts
+    /// are the features.
+    pub fn contour_feature(&self) -> Option<MapFeature> {
+        if self.formline.is_some() || self.x.len() < 2 {
+            return None;
+        }
+        let points = self
+            .x
+            .iter()
+            .zip(&self.y)
+            .map(|(x, y)| Point::new(*x, *y))
+            .collect();
+        Some(MapFeature::Line(self.symbol, Polyline::new(points)))
+    }
+}
+
+/// Gives `smoothed_contours`, on the elevation matrix `avg_alt` of `tile`
+/// whose steepness is `steepness`, their symbols, and culls the form lines:
+/// only their parts where the terrain is gentle are kept.
+pub fn cull_formlines(
+    tile: &Tile,
+    avg_alt: &[Vec<f64>],
+    steepness: &Steepness,
+    smoothed_contours: Vec<SmoothedContour>,
+) -> Vec<CulledContour> {
+    let (xstart, ystart) = matrix_origin(tile);
+    smoothed_contours
+        .into_iter()
+        .map(|smoothed_contour| {
+            let depression =
+                is_contour_depression(&smoothed_contour, xstart, ystart, avg_alt, DEM_CELL_SIZE);
+            let (x, y, elevation) = smoothed_contour;
+            let symbol = get_contour_symbol(elevation);
+            let formline = (symbol == LineSymbol::FormLine103)
+                .then(|| keep_formline_vertices(&x, &y, steepness, (xstart, ystart)));
+            CulledContour {
+                symbol,
+                elevation,
+                depression,
+                x,
+                y,
+                formline,
+            }
+        })
+        .collect()
+}
+
+/// The vertices of the form line (`x_array`, `y_array`) that are kept: those
+/// where the terrain is gentle, extended, with the short gaps between them.
 // The index loops are kept as in Karttapullautin, to compare with its code.
 #[allow(clippy::needless_range_loop)]
-pub fn pullautin_cull_formlines_render_contours(
-    tile: &Tile,
-    transform: &RenderTransform,
-    avg_alt: &[Vec<f64>],
-    smoothed_contours: Vec<SmoothedContour>,
-) -> Result<Vec<MapFeature>> {
-    info!("Tile {}. Culling formlines and rendering contours", tile);
+fn keep_formline_vertices(
+    x_array: &[f64],
+    y_array: &[f64],
+    steepness: &Steepness,
+    (xstart, ystart): (f64, f64),
+) -> KeptVertices {
+    let len = x_array.len();
+    let is_ring = x_array.first() == x_array.last() && y_array.first() == y_array.last();
+    let mut help = vec![false; len];
+    let mut help2 = vec![true; len];
 
-    let start = Instant::now();
-
-    // The pixel lengths of Karttapullautin are tuned for 600 DPI.
-    let pixel_scale = f64::from(transform.dpi_resolution()) / 600.0;
-    // In vertices of the smoothed contours.
-    let formlineaddition: f64 = 17.;
-    let minimumgap: u32 = 30;
-    // In pixels.
-    let dashlength: f64 = 60. * pixel_scale;
-    let gaplength: f64 = 12. * pixel_scale;
-    let mut img = RgbaImage::from_pixel(transform.width(), transform.height(), TRANSPARENT);
-    let formlinesteepness: f64 = 0.37;
-
-    let dem_cell_size: f64 = 2.0;
-    let xstart: f64 = (tile.min_x - BUFFER as i64) as f64;
-    let ystart: f64 = (tile.min_y - BUFFER as i64) as f64;
-
-    let sxmax: usize = ((tile.max_x + BUFFER as i64 - xstart as i64) as f64 / 2.).ceil() as usize;
-    let symax: usize = ((tile.max_y + BUFFER as i64 - ystart as i64) as f64 / 2.).ceil() as usize;
-    let mut steepness = vec![vec![0.0f64; symax + 2]; sxmax + 2];
-
-    // Building a more complex steepness matrix
-    for i in 6..(sxmax - 7) {
-        for j in 6..(symax - 7) {
-            let mut det: f64 = 0.0;
-            let mut high: f64 = f64::MIN;
-
-            let xyz_i_m4_j = avg_alt[i - 4][j];
-            let xyz_i_j = avg_alt[i][j];
-            let xyz_i_4_j = avg_alt[i + 4][j];
-            let xyz_i_j_m4 = avg_alt[i][j - 4];
-            let xyz_i_j_4 = avg_alt[i][j + 4];
-            let xyz_i_m4_j_m4 = avg_alt[i - 4][j - 4];
-            let xyz_i_4_j_4 = avg_alt[i + 4][j + 4];
-            let xyz_i_m4_j_4 = avg_alt[i - 4][j + 4];
-            let xyz_i_4_j_m4 = avg_alt[i + 4][j - 4];
-
-            let mut temp = (xyz_i_m4_j - xyz_i_j).abs() / 4.0;
-            let temp2 = (xyz_i_j - xyz_i_4_j).abs() / 4.0;
-            let det2 = (xyz_i_j - 0.5 * (xyz_i_m4_j + xyz_i_4_j)).abs()
-                - 0.05 * (xyz_i_m4_j - xyz_i_4_j).abs();
-            let mut porr = (((avg_alt[i - 6][j] - avg_alt[i + 6][j]) / 12.0).abs()
-                - ((avg_alt[i - 3][j] - avg_alt[i + 3][j]) / 6.0).abs())
-            .abs();
-
-            if det2 > det {
-                det = det2;
+    for i in 0..len {
+        let xx = ((x_array[i] - xstart) / DEM_CELL_SIZE).floor();
+        let yy = ((y_array[i] - ystart) / DEM_CELL_SIZE).floor();
+        help[i] = steepness.is_gentle_around(xx as usize, yy as usize);
+    }
+    for i in 5..len.saturating_sub(6) {
+        let mut apu = 0;
+        for j in (i - 5)..(i + 4) {
+            if help[j] {
+                apu += 1;
             }
-            if temp2 < temp {
-                temp = temp2;
-            }
-            if temp > high {
-                high = temp;
-            }
-
-            let mut temp = (xyz_i_j_m4 - xyz_i_j).abs() / 4.0;
-            let temp2 = (xyz_i_j - xyz_i_j_m4).abs() / 4.0;
-            let det2 = (xyz_i_j - 0.5 * (xyz_i_j_m4 + xyz_i_j_4)).abs()
-                - 0.05 * (xyz_i_j_m4 - xyz_i_j_4).abs();
-            let porr2 = (((avg_alt[i][j - 6] - avg_alt[i][j + 6]) / 12.0).abs()
-                - ((avg_alt[i][j - 3] - avg_alt[i][j + 3]) / 6.0).abs())
-            .abs();
-
-            if porr2 > porr {
-                porr = porr2;
-            }
-            if det2 > det {
-                det = det2;
-            }
-            if temp2 < temp {
-                temp = temp2;
-            }
-            if temp > high {
-                high = temp;
-            }
-
-            let mut temp = (xyz_i_m4_j_m4 - xyz_i_j).abs() / 5.6;
-            let temp2 = (xyz_i_j - xyz_i_4_j_4).abs() / 5.6;
-            let det2 = (xyz_i_j - 0.5 * (xyz_i_m4_j_m4 + xyz_i_4_j_4)).abs()
-                - 0.05 * (xyz_i_m4_j_m4 - xyz_i_4_j_4).abs();
-            let porr2 = (((avg_alt[i - 6][j - 6] - avg_alt[i + 6][j + 6]) / 17.0).abs()
-                - ((avg_alt[i - 3][j - 3] - avg_alt[i + 3][j + 3]) / 8.5).abs())
-            .abs();
-
-            if porr2 > porr {
-                porr = porr2;
-            }
-            if det2 > det {
-                det = det2;
-            }
-            if temp2 < temp {
-                temp = temp2;
-            }
-            if temp > high {
-                high = temp;
-            }
-
-            let mut temp = (xyz_i_m4_j_4 - xyz_i_j).abs() / 5.6;
-            let temp2 = (xyz_i_j - xyz_i_4_j_m4).abs() / 5.6;
-            let det2 = (xyz_i_j - 0.5 * (xyz_i_4_j_m4 + xyz_i_m4_j_4)).abs()
-                - 0.05 * (xyz_i_4_j_m4 - xyz_i_m4_j_4).abs();
-            let porr2 = (((avg_alt[i + 6][j - 6] - avg_alt[i - 6][j + 6]) / 17.0).abs()
-                - ((avg_alt[i + 3][j - 3] - avg_alt[i - 3][j + 3]) / 8.5).abs())
-            .abs();
-
-            if porr2 > porr {
-                porr = porr2;
-            }
-            if det2 > det {
-                det = det2;
-            }
-            if temp2 < temp {
-                temp = temp2;
-            }
-            if temp > high {
-                high = temp;
-            }
-
-            let mut val = 12.0 * high / (1.0 + 8.0 * det);
-            if porr > 0.25 * 0.67 / (0.3 + formlinesteepness) {
-                val = 0.01;
-            }
-            if high > val {
-                val = high;
-            }
-
-            steepness[i][j] = val;
+        }
+        if apu < 5 {
+            help2[i] = false;
         }
     }
 
-    let mut id: i32 = 0;
-    let formlines_dir = tile.artifacts().shapefile_dir(ShapefileArtifact::Formlines);
-    create_dir_all(&formlines_dir).context(format!(
-        "could not create formline directory `{}`",
-        formlines_dir.display()
-    ))?;
-
-    let formlines_path = tile.artifacts().shapefile(ShapefileArtifact::Formlines);
-    let mut writer = Writer::from_path(&formlines_path, contour_table()).context(format!(
-        "could not create formline shapefile `{}`",
-        formlines_path.display()
-    ))?;
-
-    let mut features: Vec<MapFeature> = vec![];
-
-    for smoothed_contour in smoothed_contours {
-        let color =
-            if is_contour_depression(&smoothed_contour, xstart, ystart, avg_alt, dem_cell_size) {
-                PURPLE
-            } else {
-                BROWN
-            };
-
-        let (x_array, y_array, elevation) = smoothed_contour;
-        let symbol = get_contour_symbol(elevation);
-        let mut x = Vec::<f64>::new();
-        let mut y = Vec::<f64>::new();
-
-        for i in 0..x_array.len() {
-            let (pixel_x, pixel_y) = transform.world_to_px(x_array[i], y_array[i]);
-            x.push(pixel_x);
-            y.push(pixel_y);
+    // Added
+    if len > 6 {
+        for i in 0..6 {
+            help2[i] = help2[6]
         }
-
-        // Only the culled parts of form lines are mapped, they are pushed below
-        if symbol != LineSymbol::FormLine103 && x_array.len() >= 2 {
-            let points: Vec<Point> = x_array
-                .iter()
-                .zip(&y_array)
-                .map(|(x, y)| Point::new(*x, *y))
-                .collect();
-            features.push(MapFeature::Line(symbol, Polyline::new(points)));
+        for i in (len - 6)..len {
+            help2[i] = help2[len - 7]
         }
+    }
 
-        let is_formline = symbol == LineSymbol::FormLine103;
-        // Half the stroke width, in pixels.
-        let curvew = pixel_scale
-            * match symbol {
-                LineSymbol::IndexContour102 => 3.5,
-                LineSymbol::FormLine103 => 1.5,
-                _ => 2.0,
-            };
-        // Form lines are drawn half a pixel wider on each side at 600 DPI.
-        let formline_padding = 0.5 * pixel_scale;
-
-        let mut smallringtest = false;
-        let mut help = vec![false; x.len()];
-        let mut help2 = vec![false; x.len()];
-
-        if is_formline {
-            for i in 0..x.len() {
-                help[i] = false;
-                help2[i] = true;
-                let xx = ((x_array[i] - xstart) / dem_cell_size).floor();
-                let yy = ((y_array[i] - ystart) / dem_cell_size).floor();
-
-                if steepness[xx as usize][yy as usize] < formlinesteepness
-                    || steepness[xx as usize][yy as usize + 1] < formlinesteepness
-                    || steepness[xx as usize + 1][yy as usize] < formlinesteepness
-                    || steepness[xx as usize + 1][yy as usize + 1] < formlinesteepness
-                {
-                    help[i] = true;
-                }
+    let mut on = 0.0;
+    for i in 0..len {
+        if help2[i] {
+            on = FORMLINE_ADDITION
+        }
+        if on > 0.0 {
+            help2[i] = true;
+            on -= 1.0;
+        }
+    }
+    if is_ring && on > 0.0 {
+        let mut i = 0;
+        while i < len && on > 0.0 {
+            help2[i] = true;
+            on -= 1.0;
+            i += 1;
+        }
+    }
+    let mut on = 0.0;
+    for i in 0..len {
+        let ii = len - i - 1;
+        if help2[ii] {
+            on = FORMLINE_ADDITION
+        }
+        if on > 0.0 {
+            help2[ii] = true;
+            on -= 1.0;
+        }
+    }
+    if is_ring && on > 0.0 {
+        let mut i = (len - 1) as i32;
+        while i > -1 && on > 0.0 {
+            help2[i as usize] = true;
+            on -= 1.0;
+            i -= 1;
+        }
+    }
+    // Let's not break small form line rings
+    let mut smallringtest = false;
+    if is_ring && len < SMALL_RING_VERTICES {
+        for i in 1..len {
+            if help2[i] {
+                smallringtest = true
             }
-            for i in 5..(x.len() - 6) {
-                let mut apu = 0;
-                for j in (i - 5)..(i + 4) {
-                    if help[j] {
-                        apu += 1;
+        }
+    }
+    // Let's draw short gaps together
+    if !smallringtest {
+        let mut tester = 1;
+        for i in 1..len {
+            if help2[i] {
+                if tester < i && ((i - tester) as u32) < MINIMUM_GAP {
+                    for j in tester..(i + 1) {
+                        help2[j] = true;
                     }
                 }
-                if apu < 5 {
-                    help2[i] = false;
-                }
+                tester = i;
             }
-
-            // Added
-            if x.len() > 6 {
-                for i in 0..6 {
-                    help2[i] = help2[6]
-                }
-                for i in (x.len() - 6)..x.len() {
-                    help2[i] = help2[x.len() - 7]
-                }
+        }
+        // Ring handling
+        if is_ring && len < 2 {
+            let mut i = 1;
+            while i < len && !help2[i] {
+                i += 1
             }
-
-            let mut on = 0.0;
-            for i in 0..x.len() {
-                if help2[i] {
-                    on = formlineaddition
-                }
-                if on > 0.0 {
-                    help2[i] = true;
-                    on -= 1.0;
-                }
+            let mut j = len - 1;
+            while j > 1 && !help2[i] {
+                j -= 1
             }
-            if x.first() == x.last() && y.first() == y.last() && on > 0.0 {
-                let mut i = 0;
-                while i < x.len() && on > 0.0 {
-                    help2[i] = true;
-                    on -= 1.0;
-                    i += 1;
+            if ((len - j + i - 1) as u32) < MINIMUM_GAP && j > i {
+                for k in 0..(i + 1) {
+                    help2[k] = true
                 }
-            }
-            let mut on = 0.0;
-            for i in 0..x.len() {
-                let ii = x.len() - i - 1;
-                if help2[ii] {
-                    on = formlineaddition
-                }
-                if on > 0.0 {
-                    help2[ii] = true;
-                    on -= 1.0;
-                }
-            }
-            if x.first() == x.last() && y.first() == y.last() && on > 0.0 {
-                let mut i = (x.len() - 1) as i32;
-                while i > -1 && on > 0.0 {
-                    help2[i as usize] = true;
-                    on -= 1.0;
-                    i -= 1;
-                }
-            }
-            // Let's not break small form line rings
-            smallringtest = false;
-            if x.first() == x.last() && y.first() == y.last() && x.len() < 122 {
-                for i in 1..x.len() {
-                    if help2[i] {
-                        smallringtest = true
-                    }
-                }
-            }
-            // Let's draw short gaps together
-            if !smallringtest {
-                let mut tester = 1;
-                for i in 1..x.len() {
-                    if help2[i] {
-                        if tester < i && ((i - tester) as u32) < minimumgap {
-                            for j in tester..(i + 1) {
-                                help2[j] = true;
-                            }
-                        }
-                        tester = i;
-                    }
-                }
-                // Ring handling
-                if x.first() == x.last() && y.first() == y.last() && x.len() < 2 {
-                    let mut i = 1;
-                    while i < x.len() && !help2[i] {
-                        i += 1
-                    }
-                    let mut j = x.len() - 1;
-                    while j > 1 && !help2[i] {
-                        j -= 1
-                    }
-                    if ((x.len() - j + i - 1) as u32) < minimumgap && j > i {
-                        for k in 0..(i + 1) {
-                            help2[k] = true
-                        }
-                        for k in j..x.len() {
-                            help2[k] = true
-                        }
-                    }
+                for k in j..len {
+                    help2[k] = true
                 }
             }
         }
+    }
 
+    KeptVertices {
+        kept: help2,
+        whole_ring: smallringtest,
+    }
+}
+
+/// Draws `contours` on a transparent image of the map of `transform`: each
+/// stroke as a grid of 1 pixel wide segments, and the form lines dashed.
+// The index loops are kept as in Karttapullautin, to compare with its code.
+#[allow(clippy::needless_range_loop)]
+pub fn draw_contours(contours: &[CulledContour], transform: &RenderTransform) -> RgbaImage {
+    let pixel_scale = f64::from(transform.dpi_resolution()) / 600.0;
+    let dashlength = DASH_LENGTH_600_DPI * pixel_scale;
+    let gaplength = GAP_LENGTH_600_DPI * pixel_scale;
+    let formline_padding = FORMLINE_PADDING_600_DPI * pixel_scale;
+    let mut img = RgbaImage::from_pixel(transform.width(), transform.height(), TRANSPARENT);
+
+    for contour in contours {
+        let color = if contour.depression { PURPLE } else { BROWN };
+        let (x, y): (Vec<f64>, Vec<f64>) = contour
+            .x
+            .iter()
+            .zip(&contour.y)
+            .map(|(&x, &y)| transform.world_to_px(x, y))
+            .unzip();
+        let curvew = pixel_scale * half_stroke_width_600_dpi(contour.symbol);
+
+        let Some(formline) = &contour.formline else {
+            for i in 1..x.len() {
+                let mut n = -curvew;
+                while n < curvew {
+                    let mut m = -curvew;
+                    while m < curvew {
+                        let start = ((x[i - 1] + n) as f32, (y[i - 1] + m) as f32);
+
+                        let end = ((x[i] + n) as f32, (y[i] + m) as f32);
+
+                        draw_line_segment_mut(&mut img, start, end, color);
+                        m += 1.0;
+                    }
+                    n += 1.0;
+                }
+            }
+            continue;
+        };
+
+        let help2 = &formline.kept;
         let mut linedist = 0.0;
         let mut onegapdone = false;
         let mut gap = 0.0;
-        let mut formlinestart = false;
-
-        let mut current_formline: Vec<(f64, f64)> = vec![];
 
         for i in 1..x.len() {
-            if !is_formline || help2[i] || smallringtest {
-                if is_formline {
-                    if !formlinestart {
-                        current_formline = vec![];
-                        formlinestart = true;
-                    }
-
-                    current_formline.push((x_array[i], y_array[i]));
+            if !contour.is_drawn(i) {
+                continue;
+            }
+            let step = ((x[i - 1] - x[i]).powi(2) + (y[i - 1] - y[i]).powi(2)).sqrt();
+            if i < 4 {
+                linedist = 0.0
+            }
+            linedist += step;
+            if linedist > dashlength && i > 10 && i + 11 < x.len() {
+                let mut sum = 0.0;
+                for k in (i - 4)..(i + 6) {
+                    sum += ((x[k - 1] - x[k]).powi(2) + (y[k - 1] - y[k]).powi(2)).sqrt()
                 }
-
-                if is_formline {
-                    let step = ((x[i - 1] - x[i]).powi(2) + (y[i - 1] - y[i]).powi(2)).sqrt();
-                    if i < 4 {
-                        linedist = 0.0
+                let mut toonearend = false;
+                for k in (i - 10)..(i + 10) {
+                    if !help2[k] {
+                        toonearend = true;
+                        break;
                     }
-                    linedist += step;
-                    if linedist > dashlength && i > 10 && i < x.len() - 11 {
-                        let mut sum = 0.0;
-                        for k in (i - 4)..(i + 6) {
-                            sum += ((x[k - 1] - x[k]).powi(2) + (y[k - 1] - y[k]).powi(2)).sqrt()
-                        }
-                        let mut toonearend = false;
-                        for k in (i - 10)..(i + 10) {
-                            if !help2[k] {
-                                toonearend = true;
-                                break;
-                            }
-                        }
-                        if !toonearend
-                            && ((x[i - 5] - x[i + 5]).powi(2) + (y[i - 5] - y[i + 5]).powi(2))
-                                .sqrt()
-                                * 1.138
-                                > sum
-                        {
-                            linedist = 0.0;
-                            gap = gaplength;
-                            onegapdone = true;
-                        }
-                    }
-                    if !onegapdone && (i < x.len() - 9) && i > 6 {
-                        gap = gaplength * 0.82;
-                        onegapdone = true;
-                        linedist = 0.0
-                    }
-                    if gap > 0.0 {
-                        gap -= step;
-                        if gap < 0.0 && onegapdone && step > 0.0 {
-                            let mut n = -curvew - formline_padding;
-                            while n < curvew + formline_padding {
-                                let mut m = -curvew - formline_padding;
-                                while m < curvew + formline_padding {
-                                    let start = (
-                                        ((-x[i - 1] * gap + (step + gap) * x[i]) / step + n) as f32,
-                                        ((-y[i - 1] * gap + (step + gap) * y[i]) / step + m) as f32,
-                                    );
-
-                                    let end = ((x[i] + n) as f32, (y[i] + m) as f32);
-
-                                    draw_line_segment_mut(&mut img, start, end, color);
-                                    m += 1.0;
-                                }
-                                n += 1.0;
-                            }
-                            gap = 0.0;
-                        }
-                    } else {
-                        let mut n = -curvew - formline_padding;
-                        while n < curvew + formline_padding {
-                            let mut m = -curvew - formline_padding;
-                            while m < curvew + formline_padding {
-                                let start = ((x[i - 1] + n) as f32, (y[i - 1] + m) as f32);
-
-                                let end = ((x[i] + n) as f32, (y[i] + m) as f32);
-
-                                draw_line_segment_mut(&mut img, start, end, color);
-                                m += 1.0;
-                            }
-                            n += 1.0;
-                        }
-                    }
-                } else {
-                    let mut n = -curvew;
-                    while n < curvew {
-                        let mut m = -curvew;
-                        while m < curvew {
-                            let start = ((x[i - 1] + n) as f32, (y[i - 1] + m) as f32);
+                }
+                if !toonearend
+                    && ((x[i - 5] - x[i + 5]).powi(2) + (y[i - 5] - y[i + 5]).powi(2)).sqrt()
+                        * 1.138
+                        > sum
+                {
+                    linedist = 0.0;
+                    gap = gaplength;
+                    onegapdone = true;
+                }
+            }
+            if !onegapdone && i + 9 < x.len() && i > 6 {
+                gap = gaplength * 0.82;
+                onegapdone = true;
+                linedist = 0.0
+            }
+            if gap > 0.0 {
+                gap -= step;
+                if gap < 0.0 && onegapdone && step > 0.0 {
+                    let mut n = -curvew - formline_padding;
+                    while n < curvew + formline_padding {
+                        let mut m = -curvew - formline_padding;
+                        while m < curvew + formline_padding {
+                            let start = (
+                                ((-x[i - 1] * gap + (step + gap) * x[i]) / step + n) as f32,
+                                ((-y[i - 1] * gap + (step + gap) * y[i]) / step + m) as f32,
+                            );
 
                             let end = ((x[i] + n) as f32, (y[i] + m) as f32);
 
@@ -436,44 +525,27 @@ pub fn pullautin_cull_formlines_render_contours(
                         }
                         n += 1.0;
                     }
+                    gap = 0.0;
                 }
-            } else if formlinestart {
-                features.extend(write_formline_shape_to_shapefile(
-                    &current_formline,
-                    id,
-                    elevation,
-                    &mut writer,
-                    &formlines_path,
-                )?);
-                id += 1;
-                formlinestart = false;
-            }
-        }
+            } else {
+                let mut n = -curvew - formline_padding;
+                while n < curvew + formline_padding {
+                    let mut m = -curvew - formline_padding;
+                    while m < curvew + formline_padding {
+                        let start = ((x[i - 1] + n) as f32, (y[i - 1] + m) as f32);
 
-        if formlinestart {
-            features.extend(write_formline_shape_to_shapefile(
-                &current_formline,
-                id,
-                elevation,
-                &mut writer,
-                &formlines_path,
-            )?);
-            id += 1;
+                        let end = ((x[i] + n) as f32, (y[i] + m) as f32);
+
+                        draw_line_segment_mut(&mut img, start, end, color);
+                        m += 1.0;
+                    }
+                    n += 1.0;
+                }
+            }
         }
     }
 
-    // TODO: img.save takes 8 seconds, maybe mutualize with other images saving
-    img.save(tile.artifacts().contours_png())
-        .context("could not save rendered contours")?;
-
-    let duration = start.elapsed();
-
-    info!(
-        "Tile {}. Formlines and contours generated in {:.1?}",
-        tile, duration
-    );
-
-    Ok(features)
+    img
 }
 
 const INDEX_CONTOUR_INTERVAL: f64 = 25.;
@@ -493,43 +565,6 @@ pub fn get_contour_symbol(elevation: f64) -> LineSymbol {
     } else {
         LineSymbol::Contour101
     }
-}
-
-fn write_formline_shape_to_shapefile(
-    current_formline: &Vec<(f64, f64)>,
-    id: i32,
-    elevation: f64,
-    writer: &mut shapefile::Writer<std::io::BufWriter<File>>,
-    output_path: &std::path::Path,
-) -> Result<Option<MapFeature>> {
-    if current_formline.len() < 2 {
-        return Ok(None);
-    }
-
-    let mut points: Vec<Point> = vec![];
-
-    for (x, y) in current_formline {
-        points.push(Point { x: *x, y: *y });
-    }
-
-    let record = ContourRecord {
-        // dBase Numeric fields are serialized from f64, even when they have
-        // zero decimal places and represent an integer identifier.
-        id: f64::from(id),
-        elevation,
-    };
-
-    let smoothed_polyline = GenericPolyline::new(points);
-    writer
-        .write_shape_and_record(&smoothed_polyline, &record)
-        .context(format!(
-            "could not write formline to `{}`",
-            output_path.display()
-        ))?;
-    Ok(Some(MapFeature::Line(
-        LineSymbol::FormLine103,
-        smoothed_polyline,
-    )))
 }
 
 fn is_contour_depression(
@@ -756,29 +791,175 @@ fn get_point_elevation_from_dem_bilinear_interpolation(
 
 #[cfg(test)]
 mod tests {
-    use super::{find_interior_point, point_in_polygon, pullautin_cull_formlines_render_contours};
+    use super::{cull_formlines, draw_contours, find_interior_point, point_in_polygon, Steepness};
     use crate::{config::Config, constants::BUFFER, geo::transform::RenderTransform, tile::Tile};
 
-    #[test]
-    fn draws_contours_at_the_scale_and_width_of_the_dpi_resolution() {
-        let dir = tempfile::tempdir().unwrap();
-        let tile = Tile {
-            lidar_dir_path: dir.path().to_path_buf(),
-            render_dir_path: dir.path().to_path_buf(),
+    /// A 100 m tile.
+    fn tile() -> Tile {
+        Tile {
+            lidar_dir_path: "lidar".into(),
+            render_dir_path: "render".into(),
             min_x: 900_000,
             min_y: 6_400_000,
             max_x: 900_100,
             max_y: 6_400_100,
-        };
-        let buffer = BUFFER as f64;
+        }
+    }
+
+    /// The elevation matrix of [`tile`], at `slope` metres per metre up to
+    /// the east.
+    fn elevation_matrix(slope: f64) -> Vec<Vec<f64>> {
         let cells = (100 + 2 * BUFFER) / 2 + 2;
-        // Flat ground, where every form line is kept.
-        let avg_alt = vec![vec![0.0; cells]; cells];
-        // A line across the tile, 50 m north of its south edge.
-        let x: Vec<f64> = (0..=500)
-            .map(|i| tile.min_x as f64 - buffer + i as f64)
+        (0..cells)
+            .map(|x| vec![x as f64 * 2.0 * slope; cells])
+            .collect()
+    }
+
+    /// A line across [`tile`], 50 m north of its south edge, from `start` to
+    /// `end` metres east of its west edge, with a vertex every metre.
+    fn line_across(start: i32, end: i32) -> (Vec<f64>, Vec<f64>) {
+        let tile = tile();
+        let x: Vec<f64> = (start..=end)
+            .map(|i| tile.min_x as f64 + f64::from(i))
             .collect();
         let y = vec![tile.min_y as f64 + 50.0; x.len()];
+        (x, y)
+    }
+
+    /// The elevation matrix of [`tile`], flat but for a band from `start` to
+    /// `end` metres east of its west edge, rising 1 metre every 2 metres to
+    /// the east.
+    fn steep_band(start: f64, end: f64) -> Vec<Vec<f64>> {
+        let cells = (100 + 2 * BUFFER) / 2 + 2;
+        (0..cells)
+            .map(|x| {
+                let east = x as f64 * 2.0 - BUFFER as f64;
+                vec![(east.clamp(start, end) - start) * 0.5; cells]
+            })
+            .collect()
+    }
+
+    /// A closed form line of `vertices` vertices, plus the first one again,
+    /// around a circle of `radius` metres centred `east` metres east of the
+    /// west edge of [`tile`] and 50 metres north of its south edge.
+    fn ring(east: f64, radius: f64, vertices: usize) -> (Vec<f64>, Vec<f64>) {
+        let tile = tile();
+        let (center_x, center_y) = (tile.min_x as f64 + east, tile.min_y as f64 + 50.0);
+        (0..=vertices)
+            .map(|i| {
+                let angle = std::f64::consts::TAU * (i % vertices) as f64 / vertices as f64;
+                (
+                    center_x + radius * angle.cos(),
+                    center_y + radius * angle.sin(),
+                )
+            })
+            .unzip()
+    }
+
+    /// The kept parts of the form line (`x`, `y`) on `avg_alt`, as their
+    /// numbers of vertices.
+    fn kept_parts(avg_alt: &[Vec<f64>], (x, y): (Vec<f64>, Vec<f64>)) -> Vec<usize> {
+        let contours = cull_formlines(
+            &tile(),
+            avg_alt,
+            &Steepness::new(avg_alt),
+            vec![(x, y, 2.5)],
+        );
+        contours[0].formline_parts().iter().map(Vec::len).collect()
+    }
+
+    #[test]
+    fn joins_the_gaps_of_a_form_line_shorter_than_the_minimum_gap() {
+        let line = || line_across(-150, 250);
+        let whole = line().0.len() - 1;
+
+        // Steep from 34 to 66 m: the kept parts, extended by 17 vertices on
+        // each side, leave a gap shorter than 30 vertices, which is joined.
+        assert_eq!(kept_parts(&steep_band(30.0, 70.0), line()), [whole]);
+        // Steep from 4 to 96 m: a gap of 60 vertices.
+        let parts = kept_parts(&steep_band(0.0, 100.0), line());
+        assert_eq!(parts, [170, 170]);
+        assert_eq!(whole - parts.iter().sum::<usize>(), 60);
+    }
+
+    #[test]
+    fn keeps_a_small_ring_whole_if_any_part_of_it_is_kept() {
+        // Half of the ring is on the steep ground east of its centre.
+        let avg_alt = steep_band(50.0, 200.0);
+
+        // 121 vertices with the closing one.
+        assert_eq!(kept_parts(&avg_alt, ring(50.0, 30.0, 120)), [120]);
+        assert_eq!(kept_parts(&avg_alt, ring(50.0, 30.0, 121)), [110]);
+    }
+
+    #[test]
+    fn culls_and_draws_form_lines_of_a_few_vertices() {
+        let avg_alt = steep_band(0.0, 0.0);
+        let config = Config {
+            dpi_resolution: 600.0,
+            ..Config::default()
+        };
+        let transform = RenderTransform::for_tile(&tile(), &config);
+
+        for vertices in 1..=12 {
+            let (x, y) = line_across(0, vertices - 1);
+            let contours = cull_formlines(
+                &tile(),
+                &avg_alt,
+                &Steepness::new(&avg_alt),
+                vec![(x, y, 2.5)],
+            );
+            let drawn = draw_contours(&contours, &transform);
+
+            let parts: Vec<usize> = contours[0].formline_parts().iter().map(Vec::len).collect();
+            let expected = if vertices > 1 {
+                vec![vertices as usize - 1]
+            } else {
+                vec![]
+            };
+            assert_eq!(parts, expected, "{vertices} vertices");
+            assert_eq!(drawn.pixels().any(|pixel| pixel[3] > 0), vertices > 1);
+        }
+    }
+
+    #[test]
+    fn keeps_the_form_lines_where_the_terrain_is_gentle_only() {
+        let (x, y) = line_across(-150, 250);
+        let parts = |slope: f64, elevation: f64| {
+            let avg_alt = elevation_matrix(slope);
+            let contours = cull_formlines(
+                &tile(),
+                &avg_alt,
+                &Steepness::new(&avg_alt),
+                vec![(x.clone(), y.clone(), elevation)],
+            );
+            assert_eq!(contours.len(), 1);
+            (
+                contours[0].formline_parts(),
+                contours[0].contour_feature().is_some(),
+            )
+        };
+
+        // A form line on flat ground is kept whole, but its first vertex.
+        let (flat, is_contour) = parts(0.0, 2.5);
+        assert!(!is_contour);
+        assert_eq!(flat.len(), 1);
+        assert_eq!(flat[0].len(), x.len() - 1);
+        assert_eq!(flat[0][0].x, x[1]);
+        // And dropped on a 10% slope.
+        assert_eq!(parts(0.1, 2.5).0, vec![] as Vec<Vec<shapefile::Point>>);
+        // A contour is never culled.
+        let (contour_parts, is_contour) = parts(0.1, 5.0);
+        assert!(contour_parts.is_empty() && is_contour);
+    }
+
+    #[test]
+    fn draws_contours_at_the_scale_and_width_of_the_dpi_resolution() {
+        let tile = tile();
+        // Flat ground, where every form line is kept.
+        let avg_alt = elevation_matrix(0.0);
+        let steepness = Steepness::new(&avg_alt);
+        let (x, y) = line_across(-(BUFFER as i32), 100 + BUFFER as i32);
 
         let transform = |dpi: f32| {
             let config = Config {
@@ -791,16 +972,13 @@ mod tests {
         // lines having gaps.
         let stroke_rows = |dpi: f32, elevation: f64| -> Vec<u32> {
             let transform = transform(dpi);
-            pullautin_cull_formlines_render_contours(
+            let contours = cull_formlines(
                 &tile,
-                &transform,
                 &avg_alt,
+                &steepness,
                 vec![(x.clone(), y.clone(), elevation)],
-            )
-            .unwrap();
-            let image = image::open(dir.path().join("contours.png"))
-                .unwrap()
-                .into_rgba8();
+            );
+            let image = draw_contours(&contours, &transform);
             (0..transform.width())
                 .map(|column| {
                     (0..transform.height())

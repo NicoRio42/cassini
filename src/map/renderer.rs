@@ -1,672 +1,440 @@
+//! The PNG map: the vector features drawn with the style of their symbols
+//! over the raster layers.
+//!
+//! The layers are drawn one at a time, from the bottom up: each one on the
+//! same scratch canvas, laid over the map, then cleared for the next one. A
+//! layer that holds nothing is skipped.
+
+use image::RgbaImage;
 use log::info;
-use std::{path::PathBuf, time::Instant};
+use std::time::Instant;
 
 use crate::{
     error::Result,
     geo::transform::RenderTransform,
     map::canvas::Canvas,
-    map::features::{get_polygon_areas, AreaSymbol, LineSymbol, MapFeature, PointSymbol},
+    map::features::{get_polygon_areas, MapFeature},
     map::style::{
-        _MAJOR_POWERLINE_INNER_WIDTH, _MAJOR_POWERLINE_OUTER_WIDTH, BUILDING_OUTLINE_WIDTH,
-        CROSSABLE_WATERCOURSE_WIDTH, DOUBLE_TRACK_WIDE_ROAD_INNER_WIDTH,
-        DOUBLE_TRACK_WIDE_ROAD_OUTER_WIDTH, FOOTPATH_DASH_INTERVAL_LENGTH, FOOTPATH_DASH_LENGTH,
-        FOOTPATH_WIDTH, INCROSSABLE_BODY_OF_WATER_OUTLINE_WIDTH, MARSH_LINE_SPACING,
-        MARSH_LINE_WIDTH, MINOR_WATERCOURSE_DASH_INTERVAL_LENGTH, MINOR_WATERCOURSE_DASH_LENGTH,
-        MINOR_WATERCOURSE_WIDTH, POWERLINE_WIDTH, RAILWAY_DASH_INTERVAL_LENGTH,
-        RAILWAY_DASH_LENGTH, RAILWAY_INNER_WIDTH, RAILWAY_OUTER_WIDTH, ROAD_WIDTH,
-        UNDERGROWTH_LINE_SPACING, UNDERGROWTH_LINE_WIDTH, VECTOR_BLACK, VECTOR_BLUE,
-        VECTOR_BUILDING_GRAY, VECTOR_OLIVE_GREEN, VECTOR_PAVED_AREA_BROWN, VECTOR_TUNNEL_ALPHA,
-        VECTOR_WHITE, WIDE_ROAD_INNER_WIDTH, WIDE_ROAD_OUTER_WIDTH, XL_WIDE_ROAD_INNER_WIDTH,
-        XL_WIDE_ROAD_OUTER_WIDTH, XXL_WIDE_ROAD_INNER_WIDTH, XXL_WIDE_ROAD_OUTER_WIDTH,
+        area_style, line_style, AreaPaint, Ink, Layer, LineStroke, StripeDirection, Stripes,
     },
     tile::Tile,
 };
-use shapefile::{
-    record::{polygon::GenericPolygon, polyline::GenericPolyline},
-    Point,
-};
+use shapefile::Point;
 
-enum StripeDirection {
-    Horizontal,
-    Vertical,
-}
-
-pub struct MapRenderer {
-    vegetation_img: Canvas,
-    undergrowth_img: Option<Canvas>,
-    olive_green_img: Canvas,
-    light_brown_img: Canvas,
-    blue_img: Canvas,
-    striped_blue_img: Canvas,
-    black_road_outlines_img: Canvas,
-    light_brown_road_infill_img: Canvas,
-    black_tunnel_road_outlines_img: Canvas,
-    gray_img: Canvas,
-    contours_img: Canvas,
-    blue_lines_and_points_img: Canvas,
-    cliffs_img: Canvas,
-    black_img: Canvas,
-    transform: RenderTransform,
+/// The raster layers of a tile, that the vector features are drawn over.
+pub struct RasterLayers {
+    /// The vegetation, opaque, at the bottom of the map.
+    pub vegetation: RgbaImage,
+    /// The 409 undergrowth, in that undergrowth mode.
+    pub undergrowth: Option<RgbaImage>,
+    pub contours: RgbaImage,
+    pub cliffs: RgbaImage,
 }
 
 /// The outer ring and the holes of a polygon area, in pixels.
 type PixelArea = (Vec<(f32, f32)>, Vec<Vec<(f32, f32)>>);
 
-impl MapRenderer {
-    pub fn new(transform: RenderTransform, layers: &RasterLayers) -> Result<MapRenderer> {
-        let image_width = transform.width();
-        let image_height = transform.height();
-        let undergrowth_img = if layers.undergrowth.is_file() {
-            Some(Canvas::load_from(&layers.undergrowth)?)
-        } else {
-            None
+/// The pixels of a feature drawn on the map, with the style of its symbol.
+enum Shape {
+    /// The parts of a line.
+    Line(&'static [LineStroke], Vec<Vec<(f32, f32)>>),
+    Areas(&'static [AreaPaint], Vec<PixelArea>),
+}
+
+impl Shape {
+    /// The shape of `feature`, if its symbol draws anything.
+    fn of(feature: &MapFeature, transform: &RenderTransform) -> Option<Shape> {
+        let to_pixels = |points: &[Point]| -> Vec<(f32, f32)> {
+            points
+                .iter()
+                .map(|point| {
+                    let (x, y) = transform.world_to_px(point.x, point.y);
+                    (x as f32, y as f32)
+                })
+                .collect()
         };
-
-        Ok(MapRenderer {
-            vegetation_img: Canvas::load_from(&layers.vegetation)?,
-            undergrowth_img,
-            olive_green_img: Canvas::new(image_width as i32, image_height as i32)?,
-            light_brown_img: Canvas::new(image_width as i32, image_height as i32)?,
-            blue_img: Canvas::new(image_width as i32, image_height as i32)?,
-            striped_blue_img: Canvas::new(image_width as i32, image_height as i32)?,
-            black_road_outlines_img: Canvas::new(image_width as i32, image_height as i32)?,
-            light_brown_road_infill_img: Canvas::new(image_width as i32, image_height as i32)?,
-            black_tunnel_road_outlines_img: Canvas::new(image_width as i32, image_height as i32)?,
-            gray_img: Canvas::new(image_width as i32, image_height as i32)?,
-            contours_img: Canvas::load_from(&layers.contours)?,
-            blue_lines_and_points_img: Canvas::new(image_width as i32, image_height as i32)?,
-            cliffs_img: Canvas::load_from(&layers.cliffs)?,
-            black_img: Canvas::new(image_width as i32, image_height as i32)?,
-            transform,
-        })
-    }
-
-    #[inline]
-    pub fn uncrossable_body_of_water_301(mut self, polygon: &GenericPolygon<Point>) -> MapRenderer {
-        self = self.uncrossable_body_of_water_area_301_1(polygon);
-
-        for (outer_geometry, holes) in self.get_outer_geometries_and_holes_from_polygon(polygon) {
-            self.black_img.set_color(VECTOR_BLACK);
-            self.black_img.set_line_width(
-                self.transform
-                    .mm_to_px(INCROSSABLE_BODY_OF_WATER_OUTLINE_WIDTH),
-            );
-            self.black_img.draw_polyline(&outer_geometry);
-
-            for hole in holes {
-                self.black_img.draw_polyline(&hole);
+        match feature {
+            // The large boulders are drawn by the cliff raster.
+            MapFeature::Point(..) => None,
+            MapFeature::Line(symbol, line) => {
+                let style = line_style(*symbol);
+                (!style.is_empty()).then(|| {
+                    Shape::Line(
+                        style,
+                        line.parts().iter().map(|part| to_pixels(part)).collect(),
+                    )
+                })
             }
-        }
-
-        self
-    }
-
-    #[inline]
-    pub fn uncrossable_body_of_water_area_301_1(
-        mut self,
-        polygon: &GenericPolygon<Point>,
-    ) -> MapRenderer {
-        for (outer_geometry, holes) in self.get_outer_geometries_and_holes_from_polygon(polygon) {
-            self.blue_img.set_color(VECTOR_BLUE);
-            self.blue_img
-                .draw_filled_polygon_with_holes(&outer_geometry, &holes);
-
-            self.contours_img.set_transparent_color();
-            self.contours_img
-                .draw_filled_polygon_with_holes(&outer_geometry, &holes);
-
-            self.cliffs_img.set_transparent_color();
-            self.cliffs_img
-                .draw_filled_polygon_with_holes(&outer_geometry, &holes);
-        }
-
-        self
-    }
-
-    #[inline]
-    pub fn uncrossable_body_of_water_bank_line_301_4(
-        mut self,
-        line: &GenericPolyline<Point>,
-    ) -> MapRenderer {
-        for part in line.parts() {
-            let points = self.get_points_from_line_part(part);
-
-            self.black_img.set_color(VECTOR_BLACK);
-            self.black_img.set_line_width(
-                self.transform
-                    .mm_to_px(INCROSSABLE_BODY_OF_WATER_OUTLINE_WIDTH),
-            );
-            self.black_img.draw_polyline(&points);
-        }
-
-        self
-    }
-
-    #[inline]
-    pub fn crossable_watercourse_304(mut self, line: &GenericPolyline<Point>) -> MapRenderer {
-        for part in line.parts() {
-            let points = self.get_points_from_line_part(part);
-
-            self.blue_lines_and_points_img.set_color(VECTOR_BLUE);
-            self.blue_lines_and_points_img
-                .set_line_width(self.transform.mm_to_px(CROSSABLE_WATERCOURSE_WIDTH));
-            self.blue_lines_and_points_img.draw_polyline(&points);
-        }
-
-        self
-    }
-
-    #[inline]
-    pub fn minor_seasonal_water_channel_306(
-        mut self,
-        line: &GenericPolyline<Point>,
-    ) -> MapRenderer {
-        for part in line.parts() {
-            let points = self.get_points_from_line_part(part);
-
-            self.blue_lines_and_points_img.set_color(VECTOR_BLUE);
-            self.blue_lines_and_points_img
-                .set_line_width(self.transform.mm_to_px(MINOR_WATERCOURSE_WIDTH));
-            self.blue_lines_and_points_img.set_dash(
-                self.transform.mm_to_px(MINOR_WATERCOURSE_DASH_LENGTH),
-                self.transform
-                    .mm_to_px(MINOR_WATERCOURSE_DASH_INTERVAL_LENGTH),
-            );
-            self.blue_lines_and_points_img.draw_polyline(&points);
-            self.blue_lines_and_points_img.unset_dash();
-        }
-
-        self
-    }
-
-    #[inline]
-    pub fn marsh_308(mut self, polygon: &GenericPolygon<Point>) -> MapRenderer {
-        for (outer_geometry, holes) in self.get_outer_geometries_and_holes_from_polygon(polygon) {
-            self.striped_blue_img.set_color(VECTOR_BLUE);
-            self.striped_blue_img
-                .draw_filled_polygon_with_holes(&outer_geometry, &holes);
-        }
-
-        self
-    }
-
-    #[inline]
-    fn wide_road(
-        mut self,
-        line: &GenericPolyline<Point>,
-        inner_width: f32,
-        outer_width: f32,
-    ) -> MapRenderer {
-        for part in line.parts() {
-            let points = self.get_points_from_line_part(part);
-            self.black_road_outlines_img.set_color(VECTOR_BLACK);
-            self.black_road_outlines_img
-                .set_line_width(self.transform.mm_to_px(outer_width));
-            self.black_road_outlines_img.draw_polyline(&points);
-
-            self.light_brown_road_infill_img
-                .set_color(VECTOR_PAVED_AREA_BROWN);
-            self.light_brown_road_infill_img
-                .set_line_width(self.transform.mm_to_px(inner_width));
-            self.light_brown_road_infill_img.draw_polyline(&points);
-        }
-
-        self
-    }
-
-    #[inline]
-    fn tunnel_wide_road(
-        mut self,
-        line: &GenericPolyline<Point>,
-        inner_width: f32,
-        outer_width: f32,
-    ) -> MapRenderer {
-        for part in line.parts() {
-            let points = self.get_points_from_line_part(part);
-
-            self.black_tunnel_road_outlines_img
-                .set_color_with_alpha(VECTOR_BLACK, VECTOR_TUNNEL_ALPHA);
-            self.black_tunnel_road_outlines_img
-                .set_line_width(self.transform.mm_to_px(outer_width));
-            self.black_tunnel_road_outlines_img.draw_polyline(&points);
-
-            self.black_tunnel_road_outlines_img.set_transparent_color();
-            self.black_tunnel_road_outlines_img
-                .set_line_width(self.transform.mm_to_px(inner_width));
-            self.black_tunnel_road_outlines_img.draw_polyline(&points);
-        }
-
-        self
-    }
-
-    #[inline]
-    pub fn double_track_wide_road_502(mut self, line: &GenericPolyline<Point>) -> MapRenderer {
-        for part in line.parts() {
-            let points = self.get_points_from_line_part(part);
-            self.black_road_outlines_img.set_color(VECTOR_BLACK);
-            self.black_road_outlines_img
-                .set_line_width(self.transform.mm_to_px(DOUBLE_TRACK_WIDE_ROAD_OUTER_WIDTH));
-            self.black_road_outlines_img.draw_polyline(&points);
-
-            self.light_brown_road_infill_img
-                .set_color(VECTOR_PAVED_AREA_BROWN);
-            self.light_brown_road_infill_img
-                .set_line_width(self.transform.mm_to_px(DOUBLE_TRACK_WIDE_ROAD_INNER_WIDTH));
-            self.light_brown_road_infill_img.draw_polyline(&points);
-
-            // TODO
-            // self.light_brown_img.set_transparent_color();
-            // self.light_brown_img.set_line_width(
-            //     self.transform.mm_to_px(DOUBLE_TRACK_WIDE_ROAD_CENTRAL_WIDTH),
-            // );
-            // self.light_brown_img.draw_polyline(&points);
-        }
-
-        self
-    }
-
-    #[inline]
-    pub fn tunnel_double_track_wide_road_502(self, line: &GenericPolyline<Point>) -> MapRenderer {
-        self.tunnel_wide_road(
-            line,
-            DOUBLE_TRACK_WIDE_ROAD_INNER_WIDTH,
-            DOUBLE_TRACK_WIDE_ROAD_OUTER_WIDTH,
-        )
-    }
-
-    #[inline]
-    pub fn wide_road_502(self, line: &GenericPolyline<Point>) -> MapRenderer {
-        self.wide_road(line, WIDE_ROAD_INNER_WIDTH, WIDE_ROAD_OUTER_WIDTH)
-    }
-
-    #[inline]
-    pub fn tunnel_wide_road_502(self, line: &GenericPolyline<Point>) -> MapRenderer {
-        self.tunnel_wide_road(line, WIDE_ROAD_INNER_WIDTH, WIDE_ROAD_OUTER_WIDTH)
-    }
-
-    #[inline]
-    pub fn xl_wide_road_502(self, line: &GenericPolyline<Point>) -> MapRenderer {
-        self.wide_road(line, XL_WIDE_ROAD_INNER_WIDTH, XL_WIDE_ROAD_OUTER_WIDTH)
-    }
-
-    #[inline]
-    pub fn tunnel_xl_wide_road_502(self, line: &GenericPolyline<Point>) -> MapRenderer {
-        self.tunnel_wide_road(line, XL_WIDE_ROAD_INNER_WIDTH, XL_WIDE_ROAD_OUTER_WIDTH)
-    }
-
-    #[inline]
-    pub fn xxl_wide_road_502(self, line: &GenericPolyline<Point>) -> MapRenderer {
-        self.wide_road(line, XXL_WIDE_ROAD_INNER_WIDTH, XXL_WIDE_ROAD_OUTER_WIDTH)
-    }
-
-    #[inline]
-    pub fn tunnel_xxl_wide_road_502(self, line: &GenericPolyline<Point>) -> MapRenderer {
-        self.tunnel_wide_road(line, XXL_WIDE_ROAD_INNER_WIDTH, XXL_WIDE_ROAD_OUTER_WIDTH)
-    }
-
-    #[inline]
-    pub fn road_503(mut self, line: &GenericPolyline<Point>) -> MapRenderer {
-        for part in line.parts() {
-            let points = self.get_points_from_line_part(part);
-
-            self.black_img.set_color(VECTOR_BLACK);
-            self.black_img
-                .set_line_width(self.transform.mm_to_px(ROAD_WIDTH));
-            self.black_img.draw_polyline(&points);
-        }
-
-        self
-    }
-
-    #[inline]
-    pub fn tunnel_road_503(self, _line: &GenericPolyline<Point>) -> MapRenderer {
-        self
-    }
-
-    #[inline]
-    pub fn footpath_505(mut self, line: &GenericPolyline<Point>) -> MapRenderer {
-        for part in line.parts() {
-            let points = self.get_points_from_line_part(part);
-
-            self.black_img.set_color(VECTOR_BLACK);
-            self.black_img
-                .set_line_width(self.transform.mm_to_px(FOOTPATH_WIDTH));
-            self.black_img.set_dash(
-                self.transform.mm_to_px(FOOTPATH_DASH_LENGTH),
-                self.transform.mm_to_px(FOOTPATH_DASH_INTERVAL_LENGTH),
-            );
-            self.black_img.draw_polyline(&points);
-            self.black_img.unset_dash();
-        }
-
-        self
-    }
-
-    #[inline]
-    pub fn tunnel_footpath_505(self, _line: &GenericPolyline<Point>) -> MapRenderer {
-        self
-    }
-
-    #[inline]
-    pub fn railway_509(mut self, line: &GenericPolyline<Point>) -> MapRenderer {
-        for part in line.parts() {
-            let points = self.get_points_from_line_part(part);
-
-            self.black_img.set_color(VECTOR_BLACK);
-            self.black_img
-                .set_line_width(self.transform.mm_to_px(RAILWAY_OUTER_WIDTH));
-            self.black_img.draw_polyline(&points);
-
-            self.black_img.set_color(VECTOR_WHITE);
-            self.black_img
-                .set_line_width(self.transform.mm_to_px(RAILWAY_INNER_WIDTH));
-            self.black_img.set_dash(
-                self.transform.mm_to_px(RAILWAY_DASH_LENGTH),
-                self.transform.mm_to_px(RAILWAY_DASH_INTERVAL_LENGTH),
-            );
-            self.black_img.draw_polyline(&points);
-            self.black_img.unset_dash();
-        }
-
-        self
-    }
-
-    #[inline]
-    pub fn power_line_cableway_or_skilift_510(
-        mut self,
-        line: &GenericPolyline<Point>,
-    ) -> MapRenderer {
-        for part in line.parts() {
-            let points = self.get_points_from_line_part(part);
-
-            self.black_img.set_color(VECTOR_BLACK);
-            self.black_img
-                .set_line_width(self.transform.mm_to_px(POWERLINE_WIDTH));
-            self.black_img.draw_polyline(&points);
-        }
-
-        self
-    }
-
-    #[inline]
-    fn _major_power_line_511(mut self, line: &GenericPolyline<Point>) -> MapRenderer {
-        for part in line.parts() {
-            let points = self.get_points_from_line_part(part);
-            self.black_img.set_color(VECTOR_BLACK);
-            self.black_img
-                .set_line_width(self.transform.mm_to_px(_MAJOR_POWERLINE_OUTER_WIDTH));
-            self.black_img.draw_polyline(&points);
-
-            self.black_img.set_transparent_color();
-            self.black_img
-                .set_line_width(self.transform.mm_to_px(_MAJOR_POWERLINE_INNER_WIDTH));
-            self.black_img.draw_polyline(&points);
-        }
-
-        self
-    }
-
-    #[inline]
-    pub fn area_that_shall_not_be_entered_520(
-        mut self,
-        polygon: &GenericPolygon<Point>,
-    ) -> MapRenderer {
-        for (outer_geometry, holes) in self.get_outer_geometries_and_holes_from_polygon(polygon) {
-            self.olive_green_img.set_color(VECTOR_OLIVE_GREEN);
-            self.olive_green_img
-                .draw_filled_polygon_with_holes(&outer_geometry, &holes);
-        }
-
-        self
-    }
-
-    #[inline]
-    pub fn building_521(mut self, polygon: &GenericPolygon<Point>) -> MapRenderer {
-        for (outer_geometry, holes) in self.get_outer_geometries_and_holes_from_polygon(polygon) {
-            self.gray_img.set_color(VECTOR_BUILDING_GRAY);
-            self.gray_img
-                .draw_filled_polygon_with_holes(&outer_geometry, &holes);
-
-            self.black_img.set_color(VECTOR_BLACK);
-            self.black_img
-                .set_line_width(self.transform.mm_to_px(BUILDING_OUTLINE_WIDTH));
-            self.black_img.draw_polyline(&outer_geometry);
-
-            for hole in holes {
-                self.black_img.draw_polyline(&hole);
-            }
-        }
-
-        self
-    }
-
-    #[inline]
-    fn get_points_from_line_part(&self, line_part: &[Point]) -> Vec<(f32, f32)> {
-        line_part
-            .iter()
-            .map(|point| {
-                let (x, y) = self.transform.world_to_px(point.x, point.y);
-                (x as f32, y as f32)
-            })
-            .collect()
-    }
-
-    #[inline]
-    fn get_outer_geometries_and_holes_from_polygon(
-        &self,
-        polygon: &GenericPolygon<Point>,
-    ) -> Vec<PixelArea> {
-        get_polygon_areas(polygon)
-            .into_iter()
-            .map(|area| {
-                (
-                    self.get_points_from_line_part(area.outer),
-                    area.holes
+            MapFeature::Area(symbol, polygon) => {
+                let style = area_style(*symbol);
+                (!style.is_empty()).then(|| {
+                    let areas = get_polygon_areas(polygon)
                         .into_iter()
-                        .map(|hole| self.get_points_from_line_part(hole))
-                        .collect(),
-                )
-            })
-            .collect()
-    }
-
-    #[inline]
-    fn draw_stripes(
-        image: &mut Canvas,
-        transform: &RenderTransform,
-        line_width: f32,
-        spacing: f32,
-        direction: StripeDirection,
-    ) {
-        let (image_width, image_height) = (transform.width(), transform.height());
-        let pixel_marsh_interval = transform.mm_to_px(line_width + spacing);
-        image.set_transparent_color();
-
-        match direction {
-            StripeDirection::Horizontal => {
-                let number_of_stripes = image_height / pixel_marsh_interval as u32;
-
-                for i in 0..number_of_stripes {
-                    let min_y = i as f32 * pixel_marsh_interval;
-                    let max_y = min_y + transform.mm_to_px(spacing);
-
-                    image.draw_filled_polygon(&[
-                        (0., min_y),
-                        (image_width as f32, min_y),
-                        (image_width as f32, max_y),
-                        (0., max_y),
-                        (0., min_y),
-                    ]);
-                }
-            }
-            StripeDirection::Vertical => {
-                let number_of_stripes = image_width / pixel_marsh_interval as u32;
-
-                for i in 0..number_of_stripes {
-                    let min_x = i as f32 * pixel_marsh_interval;
-                    let max_x = min_x + transform.mm_to_px(spacing);
-
-                    image.draw_filled_polygon(&[
-                        (min_x, 0.),
-                        (max_x, 0.),
-                        (max_x, image_height as f32),
-                        (min_x, image_height as f32),
-                        (min_x, 0.),
-                    ]);
-                }
+                        .map(|area| {
+                            (
+                                to_pixels(area.outer),
+                                area.holes.into_iter().map(to_pixels).collect(),
+                            )
+                        })
+                        .collect();
+                    Shape::Areas(style, areas)
+                })
             }
         }
     }
 
-    #[inline]
-    pub fn save_as(mut self, path: PathBuf) -> Result<()> {
-        Self::draw_stripes(
-            &mut self.striped_blue_img,
-            &self.transform,
-            MARSH_LINE_WIDTH,
-            MARSH_LINE_SPACING,
-            StripeDirection::Horizontal,
-        );
-
-        if let Some(ref mut undergrowth_img) = self.undergrowth_img {
-            Self::draw_stripes(
-                undergrowth_img,
-                &self.transform,
-                UNDERGROWTH_LINE_WIDTH,
-                UNDERGROWTH_LINE_SPACING,
-                StripeDirection::Vertical,
-            );
-
-            self.vegetation_img.overlay(undergrowth_img, 0., 0.);
-        }
-
-        self.vegetation_img
-            .overlay(&mut self.olive_green_img, 0., 0.);
-        self.vegetation_img
-            .overlay(&mut self.light_brown_img, 0., 0.);
-        self.vegetation_img.overlay(&mut self.blue_img, 0., 0.);
-        self.vegetation_img
-            .overlay(&mut self.striped_blue_img, 0., 0.);
-        self.vegetation_img
-            .overlay(&mut self.black_road_outlines_img, 0., 0.);
-        self.vegetation_img
-            .overlay(&mut self.light_brown_road_infill_img, 0., 0.);
-        self.vegetation_img
-            .overlay(&mut self.black_tunnel_road_outlines_img, 0., 0.);
-        self.vegetation_img.overlay(&mut self.gray_img, 0., 0.);
-        self.vegetation_img.overlay(&mut self.contours_img, 0., 0.);
-        self.vegetation_img
-            .overlay(&mut self.blue_lines_and_points_img, 0., 0.);
-        self.vegetation_img.overlay(&mut self.cliffs_img, 0., 0.);
-        self.vegetation_img.overlay(&mut self.black_img, 0., 0.);
-
-        self.vegetation_img.save_as(&path)
+    /// The layers it draws on.
+    fn layers(&self) -> impl Iterator<Item = Layer> + '_ {
+        let (strokes, paints) = match self {
+            Shape::Line(strokes, _) => (*strokes, &[][..]),
+            Shape::Areas(paints, _) => (&[][..], *paints),
+        };
+        strokes
+            .iter()
+            .map(|stroke| stroke.layer)
+            .chain(paints.iter().map(|paint| match paint {
+                AreaPaint::Fill { layer, .. } => *layer,
+                AreaPaint::Outline(stroke) => stroke.layer,
+            }))
     }
-}
 
-/// The raster layers of a tile that [`MapRenderer`] draws the vector
-/// features over.
-pub struct RasterLayers {
-    pub vegetation: PathBuf,
-    /// Drawn only if the file exists, in the 409 undergrowth mode.
-    pub undergrowth: PathBuf,
-    pub contours: PathBuf,
-    pub cliffs: PathBuf,
-}
-
-impl RasterLayers {
-    /// The layers the render step wrote for `tile`.
-    pub fn of(tile: &Tile) -> Self {
-        let artifacts = tile.artifacts();
-        Self {
-            vegetation: artifacts.vegetation_png(),
-            undergrowth: artifacts.undergrowth_png(),
-            contours: artifacts.contours_png(),
-            cliffs: artifacts.cliffs_png(),
+    /// Draws what it draws on `layer`: each of its parts or areas, with the
+    /// strokes or paints of its style in order.
+    fn draw(&self, canvas: &mut Canvas, layer: Layer, transform: &RenderTransform) {
+        match self {
+            Shape::Line(strokes, parts) => {
+                for part in parts {
+                    for stroke in strokes.iter().filter(|stroke| stroke.layer == layer) {
+                        draw_stroke(canvas, stroke, part, transform);
+                    }
+                }
+            }
+            Shape::Areas(paints, areas) => {
+                for (outer, holes) in areas {
+                    for paint in paints.iter() {
+                        match paint {
+                            AreaPaint::Fill { layer: on, ink } if *on == layer => {
+                                set_ink(canvas, *ink);
+                                // Areas are also stroked, 1 pixel wide.
+                                canvas.set_line_width(1.0);
+                                canvas.draw_filled_polygon_with_holes(outer, holes);
+                            }
+                            AreaPaint::Outline(stroke) if stroke.layer == layer => {
+                                draw_stroke(canvas, stroke, outer, transform);
+                                for hole in holes {
+                                    draw_stroke(canvas, stroke, hole, transform);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-/// Draws `features` over the raster layers of the tile, to `full-map.png`.
-pub fn render_map_with_osm_vector_shapes(
+fn set_ink(canvas: &mut Canvas, ink: Ink) {
+    match ink {
+        Ink::Opaque(color) => canvas.set_color(color),
+        Ink::Translucent(color, alpha) => canvas.set_color_with_alpha(color, alpha),
+        Ink::Erase => canvas.set_transparent_color(),
+    }
+}
+
+fn draw_stroke(
+    canvas: &mut Canvas,
+    stroke: &LineStroke,
+    points: &[(f32, f32)],
+    transform: &RenderTransform,
+) {
+    set_ink(canvas, stroke.ink);
+    canvas.set_line_width(transform.mm_to_px(stroke.width));
+    if let Some((dash, gap)) = stroke.dash {
+        canvas.set_dash(transform.mm_to_px(dash), transform.mm_to_px(gap));
+    }
+    canvas.draw_polyline(points);
+    canvas.unset_dash();
+}
+
+/// Clears the gaps between `stripes` on `canvas`.
+fn draw_stripes(canvas: &mut Canvas, transform: &RenderTransform, stripes: Stripes) {
+    let (image_width, image_height) = (transform.width(), transform.height());
+    let interval = transform.mm_to_px(stripes.line_width + stripes.spacing);
+    let gap = transform.mm_to_px(stripes.spacing);
+    // The stripes that start in the image, also when they are less than a
+    // pixel apart, at a low DPI resolution.
+    let count = |size: u32| (size as f32 / interval).ceil() as u32;
+    canvas.set_transparent_color();
+    canvas.set_line_width(1.0);
+
+    match stripes.direction {
+        StripeDirection::Horizontal => {
+            for i in 0..count(image_height) {
+                let min_y = i as f32 * interval;
+                let max_y = min_y + gap;
+
+                canvas.draw_filled_polygon(&[
+                    (0., min_y),
+                    (image_width as f32, min_y),
+                    (image_width as f32, max_y),
+                    (0., max_y),
+                    (0., min_y),
+                ]);
+            }
+        }
+        StripeDirection::Vertical => {
+            for i in 0..count(image_width) {
+                let min_x = i as f32 * interval;
+                let max_x = min_x + gap;
+
+                canvas.draw_filled_polygon(&[
+                    (min_x, 0.),
+                    (max_x, 0.),
+                    (max_x, image_height as f32),
+                    (min_x, image_height as f32),
+                    (min_x, 0.),
+                ]);
+            }
+        }
+    }
+}
+
+/// Draws `features` over `rasters`, layer by layer from the bottom up (see
+/// [`Layer`]).
+pub fn draw_map(
+    transform: &RenderTransform,
+    rasters: RasterLayers,
+    features: &[MapFeature],
+) -> Result<Canvas> {
+    let RasterLayers {
+        vegetation,
+        mut undergrowth,
+        contours,
+        cliffs,
+    } = rasters;
+    let (mut contours, mut cliffs) = (Some(contours), Some(cliffs));
+    let mut map = Canvas::from_rgba(&vegetation)?;
+    drop(vegetation);
+
+    let shapes: Vec<Shape> = features
+        .iter()
+        .filter_map(|feature| Shape::of(feature, transform))
+        .collect();
+    let mut scratch: Option<Canvas> = None;
+
+    for layer in Layer::ALL {
+        let raster = match layer {
+            Layer::Undergrowth => undergrowth.take(),
+            Layer::Contours => contours.take(),
+            Layer::Cliffs => cliffs.take(),
+            _ => None,
+        };
+        let drawn: Vec<&Shape> = shapes
+            .iter()
+            .filter(|shape| shape.layers().any(|on| on == layer))
+            .collect();
+        if raster.is_none() && drawn.is_empty() {
+            continue;
+        }
+
+        let canvas = match &mut scratch {
+            Some(canvas) => {
+                canvas.clear();
+                canvas
+            }
+            None => scratch.insert(Canvas::new(
+                transform.width() as i32,
+                transform.height() as i32,
+            )?),
+        };
+        if let Some(raster) = raster {
+            canvas.draw_rgba(&raster)?;
+        }
+        for shape in drawn {
+            shape.draw(canvas, layer, transform);
+        }
+        if let Some(stripes) = layer.stripes() {
+            draw_stripes(canvas, transform, stripes);
+        }
+        map.overlay(canvas, 0., 0.);
+    }
+
+    Ok(map)
+}
+
+/// Draws `features` over `rasters`, to `full-map.png`.
+pub fn render_map(
     tile: &Tile,
     transform: &RenderTransform,
+    rasters: RasterLayers,
     features: &[MapFeature],
 ) -> Result<()> {
     let start = Instant::now();
-    let mut map_renderer = MapRenderer::new(*transform, &RasterLayers::of(tile))?;
+    let mut map = draw_map(transform, rasters, features)?;
+    map.save_as(&tile.artifacts().full_map_png())?;
 
-    for feature in features {
-        map_renderer = match feature {
-            // Cliffs are rasterized into cliffs.png by the cliff renderer
-            MapFeature::Point(PointSymbol::LargeBoulder205, _) => map_renderer,
-            MapFeature::Line(symbol, line) => match symbol {
-                // Contours are rasterized into contours.png by the contour renderer
-                LineSymbol::Contour101 | LineSymbol::IndexContour102 | LineSymbol::FormLine103 => {
-                    map_renderer
-                }
-                LineSymbol::UncrossableBodyOfWaterBankLine301_4 => {
-                    map_renderer.uncrossable_body_of_water_bank_line_301_4(line)
-                }
-                LineSymbol::CrossableWatercourse304 => map_renderer.crossable_watercourse_304(line),
-                LineSymbol::MinorSeasonalWaterChannel306 => {
-                    map_renderer.minor_seasonal_water_channel_306(line)
-                }
-                LineSymbol::DoubleTrackWideRoad502 { tunnel: false } => {
-                    map_renderer.double_track_wide_road_502(line)
-                }
-                LineSymbol::DoubleTrackWideRoad502 { tunnel: true } => {
-                    map_renderer.tunnel_double_track_wide_road_502(line)
-                }
-                LineSymbol::XxlWideRoad502 { tunnel: false } => {
-                    map_renderer.xxl_wide_road_502(line)
-                }
-                LineSymbol::XxlWideRoad502 { tunnel: true } => {
-                    map_renderer.tunnel_xxl_wide_road_502(line)
-                }
-                LineSymbol::XlWideRoad502 { tunnel: false } => map_renderer.xl_wide_road_502(line),
-                LineSymbol::XlWideRoad502 { tunnel: true } => {
-                    map_renderer.tunnel_xl_wide_road_502(line)
-                }
-                LineSymbol::WideRoad502 { tunnel: false } => map_renderer.wide_road_502(line),
-                LineSymbol::WideRoad502 { tunnel: true } => map_renderer.tunnel_wide_road_502(line),
-                LineSymbol::Road503 { tunnel: false } => map_renderer.road_503(line),
-                LineSymbol::Road503 { tunnel: true } => map_renderer.tunnel_road_503(line),
-                LineSymbol::Footpath505 { tunnel: false } => map_renderer.footpath_505(line),
-                LineSymbol::Footpath505 { tunnel: true } => map_renderer.tunnel_footpath_505(line),
-                LineSymbol::Railway509 => map_renderer.railway_509(line),
-                LineSymbol::PowerLineCablewayOrSkilift510 => {
-                    map_renderer.power_line_cableway_or_skilift_510(line)
-                }
-                LineSymbol::Cliff202 => map_renderer,
-            },
-            MapFeature::Area(symbol, polygon) => match symbol {
-                AreaSymbol::UncrossableBodyOfWater301 => {
-                    map_renderer.uncrossable_body_of_water_301(polygon)
-                }
-                AreaSymbol::UncrossableBodyOfWaterArea301_1 => {
-                    map_renderer.uncrossable_body_of_water_area_301_1(polygon)
-                }
-                AreaSymbol::Marsh308 => map_renderer.marsh_308(polygon),
-                AreaSymbol::AreaThatShallNotBeEntered520 => {
-                    map_renderer.area_that_shall_not_be_entered_520(polygon)
-                }
-                AreaSymbol::Building521 => map_renderer.building_521(polygon),
-                // Vegetation is rasterized into vegetation.png by the vegetation renderer
-                AreaSymbol::RoughOpenLand403
-                | AreaSymbol::VegetationSlowRunning406
-                | AreaSymbol::VegetationWalk408
-                | AreaSymbol::VegetationWalkGoodVisibility409
-                | AreaSymbol::VegetationFight410 => map_renderer,
-                AreaSymbol::GiganticBoulderOrRockPillar206 => map_renderer,
-            },
-        };
-    }
-
-    map_renderer.save_as(tile.artifacts().full_map_png())?;
-    let duration = start.elapsed();
-
-    info!("Tile {}. Vectors rendered in {:.1?}", tile, duration);
+    info!("Tile {}. Vectors rendered in {:.1?}", tile, start.elapsed());
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{draw_map, RasterLayers};
+    use crate::{
+        config::Config,
+        geo::transform::RenderTransform,
+        map::features::{AreaSymbol, LineSymbol, MapFeature},
+        map::style::{
+            BROWN, VECTOR_BLACK, VECTOR_BLUE, VECTOR_BUILDING_GRAY, VECTOR_OLIVE_GREEN, YELLOW,
+        },
+        tile::Tile,
+    };
+    use image::{Rgba, RgbaImage};
+    use shapefile::{Point, Polygon, PolygonRing, Polyline};
+
+    const MIN_X: f64 = 900_000.0;
+    const MIN_Y: f64 = 6_400_000.0;
+
+    /// A 100 m tile at 254 DPI, 1 pixel per metre.
+    fn transform() -> RenderTransform {
+        transform_at(254.0)
+    }
+
+    /// The 100 m tile of [`transform`] at `dpi_resolution`.
+    fn transform_at(dpi_resolution: f32) -> RenderTransform {
+        let tile = Tile {
+            lidar_dir_path: "lidar".into(),
+            render_dir_path: "render".into(),
+            min_x: MIN_X as i64,
+            min_y: MIN_Y as i64,
+            max_x: MIN_X as i64 + 100,
+            max_y: MIN_Y as i64 + 100,
+        };
+        let config = Config {
+            dpi_resolution,
+            ..Config::default()
+        };
+        RenderTransform::for_tile(&tile, &config)
+    }
+
+    /// The square from `min` to `max` metres east and north of the south-west
+    /// corner of the tile.
+    fn square(symbol: AreaSymbol, min: f64, max: f64) -> MapFeature {
+        let points = [(min, min), (min, max), (max, max), (max, min), (min, min)]
+            .map(|(x, y)| Point::new(MIN_X + x, MIN_Y + y));
+        MapFeature::Area(symbol, Polygon::new(PolygonRing::Outer(points.to_vec())))
+    }
+
+    /// A road across the tile, `y` metres north of its south edge.
+    fn road(y: f64) -> MapFeature {
+        MapFeature::Line(
+            LineSymbol::Road503 { tunnel: false },
+            Polyline::new(vec![
+                Point::new(MIN_X, MIN_Y + y),
+                Point::new(MIN_X + 100.0, MIN_Y + y),
+            ]),
+        )
+    }
+
+    /// The map of `features` over a yellow vegetation, and contours that are
+    /// a brown band 3 metres wide, `contour_y` metres north of the south
+    /// edge.
+    fn draw(features: &[MapFeature], contour_y: f64) -> RgbaImage {
+        let transform = transform();
+        let (width, height) = (transform.width(), transform.height());
+        let (_, row) = transform.world_to_px(MIN_X, MIN_Y + contour_y);
+        let contours = RgbaImage::from_fn(width, height, |_, y| {
+            if (f64::from(y) - row).abs() < 1.5 {
+                BROWN
+            } else {
+                Rgba([0, 0, 0, 0])
+            }
+        });
+        let rasters = RasterLayers {
+            vegetation: RgbaImage::from_pixel(width, height, YELLOW),
+            undergrowth: None,
+            contours,
+            cliffs: RgbaImage::new(width, height),
+        };
+        let mut map = draw_map(&transform, rasters, features).unwrap();
+        image::load_from_memory(map.data().unwrap().as_bytes())
+            .unwrap()
+            .into_rgba8()
+    }
+
+    /// The pixel `x` metres east and `y` metres north of the south-west
+    /// corner of the map.
+    fn pixel(map: &RgbaImage, x: f64, y: f64) -> Rgba<u8> {
+        let (column, row) = transform().world_to_px(MIN_X + x, MIN_Y + y);
+        *map.get_pixel(column as u32, row as u32)
+    }
+
+    fn rgb((red, green, blue): (u8, u8, u8)) -> Rgba<u8> {
+        Rgba([red, green, blue, 255])
+    }
+
+    #[test]
+    fn draws_the_layers_in_their_order_whatever_the_order_of_the_features() {
+        let features = || {
+            [
+                square(AreaSymbol::Building521, 10.0, 60.0),
+                square(AreaSymbol::AreaThatShallNotBeEntered520, 40.0, 90.0),
+                road(30.0),
+            ]
+        };
+        let mut reversed = features();
+        reversed.reverse();
+
+        for features in [features(), reversed] {
+            let map = draw(&features, 50.0);
+
+            assert_eq!(pixel(&map, 5.0, 5.0), YELLOW);
+            // The buildings are above the areas that shall not be entered.
+            assert_eq!(pixel(&map, 45.0, 45.0), rgb(VECTOR_BUILDING_GRAY));
+            assert_eq!(pixel(&map, 75.0, 75.0), rgb(VECTOR_OLIVE_GREEN));
+            // The contours above them, and the black lines above everything.
+            assert_eq!(pixel(&map, 45.0, 50.0), BROWN);
+            assert_eq!(pixel(&map, 45.0, 30.0), rgb(VECTOR_BLACK));
+        }
+    }
+
+    #[test]
+    fn stripes_less_than_a_pixel_apart_reach_the_edges_of_the_map() {
+        // 0.79 pixels between the marsh stripes, 0.88 between the
+        // undergrowth ones.
+        let transform = transform_at(50.0);
+        let (width, height) = (transform.width(), transform.height());
+        let rasters = RasterLayers {
+            vegetation: RgbaImage::from_pixel(width, height, YELLOW),
+            undergrowth: Some(RgbaImage::from_pixel(width, height, BROWN)),
+            contours: RgbaImage::new(width, height),
+            cliffs: RgbaImage::new(width, height),
+        };
+        let marsh = square(AreaSymbol::Marsh308, 0.0, 100.0);
+
+        let mut map = draw_map(&transform, rasters, &[marsh]).unwrap();
+
+        let map = image::load_from_memory(map.data().unwrap().as_bytes())
+            .unwrap()
+            .into_rgba8();
+        // The gaps, stroked 1 pixel wide, clear the whole marsh and
+        // undergrowth but antialiasing residue, down to the last row and
+        // column.
+        for (x, y, pixel) in map.enumerate_pixels() {
+            let off = pixel.0.iter().zip(YELLOW.0).map(|(a, b)| a.abs_diff(b));
+            assert!(off.max().unwrap() <= 8, "({x}, {y}): {pixel:?}");
+        }
+    }
+
+    #[test]
+    fn water_hides_the_contours_under_it() {
+        let water = square(AreaSymbol::UncrossableBodyOfWaterArea301_1, 20.0, 80.0);
+
+        let map = draw(&[water], 50.0);
+
+        assert_eq!(pixel(&map, 50.0, 50.0), rgb(VECTOR_BLUE));
+        assert_eq!(pixel(&map, 90.0, 50.0), BROWN);
+    }
 }

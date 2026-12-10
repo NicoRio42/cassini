@@ -24,12 +24,13 @@ use crate::{
 };
 use log::{info, warn};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs::read_dir,
     num::NonZeroUsize,
+    panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
-    sync::Arc,
-    thread::{spawn, JoinHandle},
+    sync::{Arc, Mutex, PoisonError},
+    thread,
 };
 
 /// A directory of LiDAR files to process into maps, with `batch`.
@@ -52,12 +53,7 @@ pub enum LidarStage {
     Reuse,
 }
 
-/// A worker thread processing a chunk of tiles, with the first tile of the
-/// chunk to report a panic.
-type Worker<T> = (Option<TileId>, JoinHandle<Vec<Result<T>>>);
-
 /// The OCAD export of a batch to a single merged file.
-#[derive(Clone)]
 struct MergedOcadExport {
     template: Arc<OcdTemplate>,
     /// The tiles are exported in the coordinates of the merged file.
@@ -93,8 +89,6 @@ pub fn batch(request: BatchRequest) -> Result<()> {
         }
     }
 
-    let chunk_size = tiles.len().div_ceil(threads.get());
-
     let ocad_export = options
         .ocad
         .as_ref()
@@ -125,7 +119,7 @@ pub fn batch(request: BatchRequest) -> Result<()> {
         );
     }
     if let LidarStage::Run(layers) = lidar_stage {
-        run_lidar_stage(&tiles, chunk_size, layers)?;
+        run_lidar_stage(&tiles, threads, layers)?;
     }
 
     if !options.skip_vector {
@@ -134,18 +128,16 @@ pub fn batch(request: BatchRequest) -> Result<()> {
         }
     }
 
-    let render_config = config.clone();
-    let render_ocad_export = ocad_export.clone();
     let seam_objects = run_stage(
         tiles.clone(),
-        chunk_size,
+        threads,
         Stage::Render,
-        move |tile: TileWithNeighbors| {
+        |tile: TileWithNeighbors| {
             info!("Tile {}. Rendering map", tile.tile);
 
-            let features = render_tile_map(&tile.tile, &tile.neighbors, &options, &render_config)?;
+            let features = render_tile_map(&tile.tile, &tile.neighbors, &options, &config)?;
 
-            render_ocad_export
+            ocad_export
                 .as_ref()
                 .zip(features)
                 .map(|(export, features)| {
@@ -176,16 +168,16 @@ pub fn batch(request: BatchRequest) -> Result<()> {
 /// `Height` mode, the vegetation passes above them.
 fn run_lidar_stage(
     tiles: &[TileWithNeighbors],
-    chunk_size: usize,
+    threads: NonZeroUsize,
     layers: VegetationLayers,
 ) -> Result<()> {
     // In `LidarClass` mode, the vegetation densities are computed in the same
     // pass over the points as the DEM.
     let dem_passes = run_stage(
         tiles.to_vec(),
-        chunk_size,
+        threads,
         Stage::Lidar,
-        move |tile: TileWithNeighbors| {
+        |tile: TileWithNeighbors| {
             info!("Tile {}. Generating raw rasters", tile.tile);
 
             let dem_pass = run_dem_pass(
@@ -204,7 +196,7 @@ fn run_lidar_stage(
     // filled DEM.
     run_stage(
         dem_passes,
-        chunk_size,
+        threads,
         Stage::Lidar,
         |(tile, vegetation_by_height): (TileWithNeighbors, Option<VegetationByHeightPass>)| {
             let dem_with_buffer = create_dem_with_buffer(&tile.tile, &tile.neighbors)?;
@@ -325,7 +317,7 @@ fn check_previous_lidar_stage(tiles: &[TileWithNeighbors]) -> Result<VegetationL
 }
 
 /// An item processed by a batch stage, for a tile.
-trait StageItem: Send + 'static {
+trait StageItem: Send {
     /// The tile, whose failures and panics are reported with its extent.
     fn tile(&self) -> &Tile;
 }
@@ -336,33 +328,61 @@ impl StageItem for TileWithNeighbors {
     }
 }
 
-impl<T: Send + 'static> StageItem for (TileWithNeighbors, T) {
+impl<T: Send> StageItem for (TileWithNeighbors, T) {
     fn tile(&self) -> &Tile {
         &self.0.tile
     }
 }
 
-/// Runs `process` on each of `items`, on worker threads taking `chunk_size`
-/// items each, and returns the results in item order, or the failures of
-/// every item that failed.
-fn run_stage<I, T, F>(items: Vec<I>, chunk_size: usize, stage: Stage, process: F) -> Result<Vec<T>>
+/// Runs `process` on each of `items`, on `threads` worker threads that each
+/// take the next item as soon as they are done with the previous one, and
+/// returns the results in item order, or the failures of every item that
+/// failed or panicked.
+fn run_stage<I, T, F>(
+    items: Vec<I>,
+    threads: NonZeroUsize,
+    stage: Stage,
+    process: F,
+) -> Result<Vec<T>>
 where
     I: StageItem,
-    T: Send + 'static,
-    F: Fn(I) -> Result<T> + Send + Sync + 'static,
+    T: Send,
+    F: Fn(I) -> Result<T> + Sync,
 {
-    let process = Arc::new(process);
-    let mut items = items.into_iter().peekable();
-    let mut handles: Vec<Worker<T>> = vec![];
-    while items.peek().is_some() {
-        let chunk: Vec<I> = items.by_ref().take(chunk_size).collect();
-        let first_tile = chunk.first().map(|item| TileId::from(item.tile()));
-        let process = process.clone();
-        let spawned_thread = spawn(move || chunk.into_iter().map(|item| process(item)).collect());
-        handles.push((first_tile, spawned_thread));
-    }
+    let worker_count = threads.get().min(items.len());
+    let queue = Mutex::new(items.into_iter().enumerate());
+    let mut results: Vec<(usize, Result<T>)> = thread::scope(|scope| {
+        let workers: Vec<_> = (0..worker_count)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut results = vec![];
+                    loop {
+                        // Not in a `while let` condition, whose temporaries,
+                        // such as the lock, live until the end of the body.
+                        let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
+                        let Some((index, item)) = next else {
+                            return results;
+                        };
+                        results.push((index, process_item(item, stage, &process)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("the panics of the items are caught"))
+            .collect()
+    });
+    results.sort_by_key(|(index, _)| *index);
 
-    let (values, failures) = collect_worker_results(handles, stage);
+    let mut values = Vec::with_capacity(results.len());
+    let mut failures = vec![];
+    for (_, result) in results {
+        match result {
+            Ok(value) => values.push(value),
+            Err(error) => failures.push(error),
+        }
+    }
     if !failures.is_empty() {
         return Err(CassiniError::Batch {
             failure_count: failures.len(),
@@ -370,6 +390,23 @@ where
         });
     }
     Ok(values)
+}
+
+/// Runs `process` on `item`, turning a panic into the failure of its tile, so
+/// that the worker goes on with the next items.
+fn process_item<I: StageItem, T>(
+    item: I,
+    stage: Stage,
+    process: &impl Fn(I) -> Result<T>,
+) -> Result<T> {
+    let tile = TileId::from(item.tile());
+    catch_unwind(AssertUnwindSafe(|| process(item))).unwrap_or_else(|payload| {
+        Err(CassiniError::WorkerPanicked {
+            stage,
+            tile_suffix: CassiniError::tile_suffix(Some(tile)),
+            message: panic_message(payload),
+        })
+    })
 }
 
 /// The extent covering every tile, as min x, min y, max x, max y.
@@ -385,31 +422,6 @@ fn get_batch_extent(tiles: &[TileWithNeighbors]) -> (i64, i64, i64, i64) {
             )
         },
     )
-}
-
-/// Returns the results of the workers' tiles, and the failures of the tiles
-/// and of the workers that panicked.
-fn collect_worker_results<T>(handles: Vec<Worker<T>>, stage: Stage) -> (Vec<T>, Vec<CassiniError>) {
-    let mut values = Vec::new();
-    let mut failures = Vec::new();
-    for (tile, handle) in handles {
-        match handle.join() {
-            Ok(results) => {
-                for result in results {
-                    match result {
-                        Ok(value) => values.push(value),
-                        Err(error) => failures.push(error),
-                    }
-                }
-            }
-            Err(payload) => failures.push(CassiniError::WorkerPanicked {
-                stage,
-                tile_suffix: CassiniError::tile_suffix(tile),
-                message: panic_message(payload),
-            }),
-        }
-    }
-    (values, failures)
 }
 
 fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
@@ -433,9 +445,8 @@ pub fn get_tiles_with_neighbors(
         "could not read input directory `{}`",
         input_dir.display()
     ))?;
-    let mut tiles: Vec<TileWithNeighbors> = vec![];
     // Ordered, for the same merged map, OCAD file and logs on every run.
-    let mut tiles_map = BTreeMap::<(i64, i64, i64, i64), PathBuf>::new();
+    let mut tiles_map = BTreeMap::<TileId, PathBuf>::new();
 
     for dir_entry in paths {
         let path = dir_entry
@@ -450,9 +461,8 @@ pub fn get_tiles_with_neighbors(
         }
 
         let tile = read_tile_id(&path)?;
-        let extent = (tile.min_x, tile.min_y, tile.max_x, tile.max_y);
 
-        if let Some(previous) = tiles_map.insert(extent, path.clone()) {
+        if let Some(previous) = tiles_map.insert(tile, path.clone()) {
             return Err(CassiniError::InvalidInput {
                 message: format!(
                     "LiDAR files `{}` and `{}` have the same rounded extent",
@@ -462,124 +472,87 @@ pub fn get_tiles_with_neighbors(
             });
         }
     }
+    warn_if_tile_sizes_differ(tiles_map.keys());
 
     let mut dems = if use_dem_files {
-        let tile_ids: Vec<TileId> = tiles_map
-            .keys()
-            .map(|&(min_x, min_y, max_x, max_y)| TileId {
-                min_x,
-                min_y,
-                max_x,
-                max_y,
-            })
-            .collect();
+        let tile_ids: Vec<TileId> = tiles_map.keys().copied().collect();
         find_dems(input_dir, &tile_ids)?
     } else {
         HashMap::new()
     };
 
-    for ((min_x, min_y, max_x, max_y), laz_path) in tiles_map.clone().into_iter() {
-        let width = max_x - min_x;
-        let height = max_y - min_y;
+    let tiles = tiles_map
+        .iter()
+        .map(|(tile_id, laz_path)| {
+            let dir_path = output_dir.join(tile_id.dir_name());
+            let tile = Tile {
+                lidar_dir_path: dir_path.clone(),
+                render_dir_path: dir_path,
+                min_x: tile_id.min_x,
+                min_y: tile_id.min_y,
+                max_x: tile_id.max_x,
+                max_y: tile_id.max_y,
+            };
+            let neighbors = neighbor_tiles(tile_id)
+                .filter(|neighbor| tiles_map.contains_key(neighbor))
+                .map(|neighbor| output_dir.join(neighbor.dir_name()))
+                .collect();
 
-        let dir_path = output_dir.join(
-            TileId {
-                min_x,
-                min_y,
-                max_x,
-                max_y,
+            TileWithNeighbors {
+                laz_path: laz_path.clone(),
+                dem_path: dems.remove(tile_id),
+                tile,
+                neighbors,
             }
-            .dir_name(),
-        );
-
-        let tile = Tile {
-            lidar_dir_path: dir_path.to_path_buf(),
-            render_dir_path: dir_path,
-            min_x,
-            min_y,
-            max_x,
-            max_y,
-        };
-
-        let neighbors: Vec<PathBuf> = vec![
-            get_neighbor_tile_from_hash_map(
-                &tiles_map,
-                output_dir,
-                min_x,
-                max_y,
-                max_x,
-                max_y + height,
-            ),
-            get_neighbor_tile_from_hash_map(
-                &tiles_map,
-                output_dir,
-                max_x,
-                max_y,
-                max_x + width,
-                max_y + height,
-            ),
-            get_neighbor_tile_from_hash_map(
-                &tiles_map,
-                output_dir,
-                max_x,
-                min_y,
-                max_x + width,
-                max_y,
-            ),
-            get_neighbor_tile_from_hash_map(
-                &tiles_map,
-                output_dir,
-                max_x,
-                min_y - height,
-                max_x + width,
-                min_y,
-            ),
-            get_neighbor_tile_from_hash_map(
-                &tiles_map,
-                output_dir,
-                min_x,
-                min_y - height,
-                max_x,
-                min_y,
-            ),
-            get_neighbor_tile_from_hash_map(
-                &tiles_map,
-                output_dir,
-                min_x - width,
-                min_y - height,
-                min_x,
-                min_y,
-            ),
-            get_neighbor_tile_from_hash_map(
-                &tiles_map,
-                output_dir,
-                min_x - width,
-                min_y,
-                min_x,
-                max_y,
-            ),
-            get_neighbor_tile_from_hash_map(
-                &tiles_map,
-                output_dir,
-                min_x - width,
-                max_y,
-                min_x,
-                max_y + height,
-            ),
-        ]
-        .into_iter()
-        .flatten()
+        })
         .collect();
 
-        tiles.push(TileWithNeighbors {
-            laz_path,
-            dem_path: dems.remove(&TileId::from(&tile)),
-            tile,
-            neighbors,
-        })
-    }
-
     Ok(tiles)
+}
+
+/// The offsets of the 8 neighbours of a tile, in tile sizes, clockwise from
+/// the north.
+const NEIGHBOR_OFFSETS: [(i64, i64); 8] = [
+    (0, 1),
+    (1, 1),
+    (1, 0),
+    (1, -1),
+    (0, -1),
+    (-1, -1),
+    (-1, 0),
+    (-1, 1),
+];
+
+/// The extents of the 8 tiles of the same size around `tile`.
+fn neighbor_tiles(tile: &TileId) -> impl Iterator<Item = TileId> + '_ {
+    let (width, height) = (tile.max_x - tile.min_x, tile.max_y - tile.min_y);
+    NEIGHBOR_OFFSETS.iter().map(move |(x, y)| TileId {
+        min_x: tile.min_x + x * width,
+        min_y: tile.min_y + y * height,
+        max_x: tile.max_x + x * width,
+        max_y: tile.max_y + y * height,
+    })
+}
+
+/// Warns when `tiles` are not all the same size: the neighbours of a tile
+/// are the tiles of its size next to it, as on the grid of IGN's tiles, so
+/// the maps of tiles of other sizes have seams.
+fn warn_if_tile_sizes_differ<'a>(tiles: impl Iterator<Item = &'a TileId>) {
+    let sizes: BTreeSet<(i64, i64)> = tiles
+        .map(|tile| (tile.max_x - tile.min_x, tile.max_y - tile.min_y))
+        .collect();
+    if sizes.len() > 1 {
+        warn!(
+            "The tiles are not all the same size ({}). Only the tiles of the same size, next to \
+             each other on the same grid, are mosaicked together, so the maps of the others may \
+             show seams",
+            sizes
+                .iter()
+                .map(|(width, height)| format!("{width} m × {height} m"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
 }
 
 /// The GeoTIFF files (`.tif` or `.tiff`, in any case) of `input_dir`, sorted,
@@ -680,32 +653,11 @@ fn find_dems(input_dir: &Path, tiles: &[TileId]) -> Result<HashMap<TileId, PathB
     Ok(dems)
 }
 
-fn get_neighbor_tile_from_hash_map(
-    tiles_map: &BTreeMap<(i64, i64, i64, i64), PathBuf>,
-    output_dir: &Path,
-    min_x: i64,
-    min_y: i64,
-    max_x: i64,
-    max_y: i64,
-) -> Option<PathBuf> {
-    tiles_map.get(&(min_x, min_y, max_x, max_y)).map(|_| {
-        output_dir.join(
-            TileId {
-                min_x,
-                min_y,
-                max_x,
-                max_y,
-            }
-            .dir_name(),
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
         batch, check_previous_lidar_stage, find_dems, get_tiles_with_neighbors, run_lidar_stage,
-        BatchRequest, LidarStage,
+        run_stage, BatchRequest, LidarStage,
     };
     use crate::{
         config::Config,
@@ -722,13 +674,15 @@ mod tests {
         map::style::{WHITE, YELLOW},
         pipeline::options::RenderOptions,
         raster::grid::{Compression, Grid},
-        tile::{Tile, TileId, TileWithNeighbors},
+        tile::{Stage, Tile, TileId, TileWithNeighbors},
         vegetation::UndergrowthMode,
     };
     use std::{
         collections::HashMap,
         num::NonZeroUsize,
         path::{Path, PathBuf},
+        sync::{Arc, Barrier},
+        thread::current,
     };
 
     /// The 1 km tile with its south-west corner at (`min_x`, `min_y`).
@@ -823,6 +777,139 @@ mod tests {
         assert_eq!(laz_paths, [&input.join("a.LAZ")]);
     }
 
+    /// The tile directories of `output`, by the name of their LAZ file in
+    /// `input`.
+    fn neighbor_names(
+        tiles: &[TileWithNeighbors],
+        input: &Path,
+        output: &Path,
+    ) -> Vec<(String, Vec<String>)> {
+        let name_of_dir = |dir: &Path| {
+            let tile = tiles
+                .iter()
+                .find(|tile| tile.tile.render_dir_path == dir)
+                .unwrap();
+            let name = tile.laz_path.strip_prefix(input).unwrap();
+            name.to_str().unwrap().trim_end_matches(".laz").to_owned()
+        };
+        tiles
+            .iter()
+            .map(|tile| {
+                assert!(tile.neighbors.iter().all(|dir| dir.starts_with(output)));
+                (
+                    name_of_dir(&tile.tile.render_dir_path),
+                    tile.neighbors.iter().map(|dir| name_of_dir(dir)).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_neighbours_are_the_tiles_of_the_same_size_around_clockwise_from_the_north() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in");
+        std::fs::create_dir(&input).unwrap();
+        // A 3 × 2 block of tiles named by column and row.
+        for col in 0..3 {
+            for row in 0..2 {
+                write_tile_at(
+                    &input.join(format!("{col}{row}.laz")),
+                    (col as f64 * SIDE, row as f64 * SIDE),
+                    100.0,
+                    &[],
+                );
+            }
+        }
+        let output = dir.path().join("out");
+
+        let tiles = get_tiles_with_neighbors(&input, &output, false).unwrap();
+
+        let expected = |name: &str, neighbors: &[&str]| {
+            (
+                name.to_owned(),
+                neighbors.iter().map(|name| name.to_string()).collect(),
+            )
+        };
+        assert_eq!(
+            neighbor_names(&tiles, &input, &output),
+            [
+                expected("00", &["01", "11", "10"]),
+                expected("01", &["11", "10", "00"]),
+                expected("10", &["11", "21", "20", "00", "01"]),
+                expected("11", &["21", "20", "10", "00", "01"]),
+                expected("20", &["21", "10", "11"]),
+                expected("21", &["20", "10", "11"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_workers_take_the_next_tile_when_they_are_free_and_go_on_after_a_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in");
+        std::fs::create_dir(&input).unwrap();
+        for col in 0..5 {
+            write_tile_at(
+                &input.join(format!("{col}.laz")),
+                (col as f64 * SIDE, 0.0),
+                100.0,
+                &[],
+            );
+        }
+        let tiles = get_tiles_with_neighbors(&input, &dir.path().join("out"), false).unwrap();
+        let min_x = |tile: &TileWithNeighbors| tile.tile.min_x;
+        let slow_tile = min_x(&tiles[0]);
+        // The first tile is held until the 4 others are done, all on the
+        // second worker: with chunks, it would hold the 2 after it too.
+        let done = Arc::new(Barrier::new(2));
+        let workers = std::sync::Mutex::new(HashMap::new());
+
+        let result = run_stage(
+            tiles.clone(),
+            NonZeroUsize::new(2).unwrap(),
+            Stage::Render,
+            |tile: TileWithNeighbors| {
+                workers.lock().unwrap().insert(min_x(&tile), current().id());
+                if min_x(&tile) == slow_tile {
+                    done.wait();
+                } else if tile.tile.min_x == min_x(&tiles[2]) {
+                    panic!("broken tile");
+                } else if tile.tile.min_x == min_x(&tiles[4]) {
+                    done.wait();
+                }
+                Ok(min_x(&tile))
+            },
+        );
+
+        let workers = workers.into_inner().unwrap();
+        assert_eq!(workers.len(), 5);
+        for tile in &tiles[2..] {
+            assert_eq!(workers[&min_x(tile)], workers[&min_x(&tiles[1])]);
+        }
+        assert_ne!(workers[&slow_tile], workers[&min_x(&tiles[1])]);
+        let CassiniError::Batch { failures, .. } = result.unwrap_err() else {
+            panic!("expected the failures of the batch");
+        };
+        let messages: Vec<String> = failures.iter().map(|error| error.to_string()).collect();
+        assert_eq!(
+            messages,
+            [format!(
+                "worker panicked during map rendering for tile {}: broken tile",
+                TileId::from(&tiles[2].tile)
+            )]
+        );
+
+        // The results are in tile order.
+        let values = run_stage(
+            tiles.clone(),
+            NonZeroUsize::new(3).unwrap(),
+            Stage::Lidar,
+            |tile| Ok(min_x(&tile)),
+        )
+        .unwrap();
+        assert_eq!(values, tiles.iter().map(min_x).collect::<Vec<_>>());
+    }
+
     #[test]
     fn lists_the_tiles_west_to_east_then_south_to_north_whatever_the_file_names() {
         let dir = tempfile::tempdir().unwrap();
@@ -879,6 +966,7 @@ mod tests {
                 skip_vector: true,
                 skip_520: false,
                 undergrowth_mode: UndergrowthMode::None,
+                debug_layers: false,
                 shapefiles_dir: None,
                 ocad: None,
             },
@@ -1008,7 +1096,7 @@ mod tests {
                 counts_in([None, Some(high), Some(medium)]),
             ),
         ] {
-            run_lidar_stage(&tiles, 1, layers).unwrap();
+            run_lidar_stage(&tiles, NonZeroUsize::MIN, layers).unwrap();
             assert_eq!(check_previous_lidar_stage(&tiles).unwrap(), layers);
             assert_eq!(vegetation_counts(&tiles[0].tile.lidar_dir_path), expected);
             assert_eq!(
@@ -1035,7 +1123,12 @@ mod tests {
     fn skip_lidar_needs_the_lidar_output_of_a_batch_since_0_19_for_every_tile() {
         let dir = tempfile::tempdir().unwrap();
         let tiles = two_tiles(dir.path());
-        run_lidar_stage(&tiles, 2, VegetationLayers::Height).unwrap();
+        run_lidar_stage(
+            &tiles,
+            NonZeroUsize::new(2).unwrap(),
+            VegetationLayers::Height,
+        )
+        .unwrap();
         let (a, b) = (&tiles[0].tile, &tiles[1].tile);
         let marker = |tile: &Tile| tile.artifacts().vegetation_layers();
         let filled_dem = |tile: &Tile| tile.artifacts().dem_with_buffer();
@@ -1060,7 +1153,12 @@ mod tests {
         check(&["1 of the 2 tiles", &b_dir, "does not exist"]);
 
         // Vegetation layers sorted differently.
-        run_lidar_stage(&tiles, 2, VegetationLayers::Height).unwrap();
+        run_lidar_stage(
+            &tiles,
+            NonZeroUsize::new(2).unwrap(),
+            VegetationLayers::Height,
+        )
+        .unwrap();
         std::fs::write(marker(a), "lidar-class").unwrap();
         check(&["1 tiles by height and 1 by LiDAR class"]);
 

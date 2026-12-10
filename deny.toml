@@ -1,0 +1,44 @@
+# The checks of the dependencies that `cargo deny check` runs in CI: their
+# security advisories, licences, duplicate versions and sources.
+
+[graph]
+# The targets of the releases, in dist-workspace.toml.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+]
+
+[advisories]
+# Every advisory fails the check: vulnerabilities, and crates unmaintained,
+# unsound or yanked. Ignore one only with the reason it does not apply.
+ignore = []
+
+[licenses]
+# The release ships one statically linked binary under the GPL 3.0, which
+# these licences are compatible with.
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+exceptions = [
+    # Cassini itself, whose licence, in LICENCE.md, is read as this one.
+    { crate = "cassini", allow = ["GPL-3.0-or-later"] },
+]
+
+[bans]
+# Several versions of a crate make the binary larger, but are often out of
+# our hands: they are listed, not failed.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

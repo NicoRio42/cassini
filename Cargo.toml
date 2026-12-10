@@ -27,10 +27,10 @@ reqwest = { version = "0.13.5", default-features = false, features = [
     "rustls",
     "system-proxy",
 ] }
-httpdate = "0.3.2"
+httpdate = "1.0.3"
 log = "0.4.25"
 env_logger = "0.11"
-thiserror = "1.0.61"
+thiserror = "2.0"
 contour = "0.13"
 i_overlay = { version = "4.5", default-features = false }
 quick-xml = "0.42"

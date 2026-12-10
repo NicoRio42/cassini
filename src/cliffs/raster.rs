@@ -5,20 +5,20 @@ use std::time::Instant;
 
 use crate::{
     config::Config,
-    error::{Result, ResultContext},
     geo::transform::RenderTransform,
     map::style::{BLACK, CLIFF_THICKNESS_1, CLIFF_THICKNESS_2, TRANSPARENT},
     raster::grid::Grid,
     tile::Tile,
 };
 
-/// Renders `slopes`, the tile's `slopes.tif`, to `cliffs.png`.
+/// Draws the cliff layer of the map from `slopes`, the tile's `slopes.tif`:
+/// a dot on each cell steeper than a cliff threshold.
 pub fn render_cliffs(
     tile: &Tile,
     slopes: &Grid<f32>,
     transform: &RenderTransform,
     config: &Config,
-) -> Result<()> {
+) -> RgbaImage {
     info!("Tile {}. Rendering cliffs", tile);
 
     let start = Instant::now();
@@ -59,15 +59,9 @@ pub fn render_cliffs(
         );
     }
 
-    let cliffs_path = tile.artifacts().cliffs_png();
-
-    cliffs_layer_canvas
-        .save(&cliffs_path)
-        .context(format!("could not save `{}`", cliffs_path.display()))?;
-
     let duration = start.elapsed();
 
     info!("Tile {}. Cliffs rendering done in {:.1?}", tile, duration);
 
-    Ok(())
+    cliffs_layer_canvas
 }

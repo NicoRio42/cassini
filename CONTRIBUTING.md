@@ -31,6 +31,13 @@ cargo test --all-targets --locked
 node --test tests/ui.test.cjs
 ```
 
+CI also checks the dependencies with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny), against [deny.toml](deny.toml): their security advisories, licences, duplicate versions and sources. To run it locally:
+
+```sh
+cargo install cargo-deny --locked
+cargo deny check
+```
+
 Some of the tests are worth knowing about:
 
 - **Dependency rules.** `src/dependency_rules.rs` checks the `crate::` and `super::` paths of every module against the levels of the module tree: the foundation (`error`, `config`, `tile`, `constants`, `files`, `geo`, `raster`, `formats`, `net`), then `lidar`, the map symbols (`map::features`, `map::style`, `map::trace`), the layers (`contours`, `cliffs`, `vegetation`, `vectors`), the outputs (`map::renderer`, `map::canvas`, `ocad`), `pipeline`, and the applications (`cli`, `ui`, `update`). A module may only use the levels before its own, and the layers never use each other. A new top-level module needs a level in that file.
@@ -69,6 +76,8 @@ The unit tests run on synthetic tiles. Before merging a change to the pipeline, 
    ```
 
    `examples/` also has `compare_shapefiles`, `crop_side_by_side` (the layers of two runs side by side, with their difference) and `measure_dem_render` (contour and cliff statistics of a run).
+
+   The layers of the map (`vegetation.png`, `undergrowth.png`, `contours.png` and `cliffs.png`) are only written with `--debug-layers`. Give it to both runs to compare them, or to the run of the new version only when the previous one predates the option and always wrote them.
 
 The test datasets (`in-*` directories) and the reference outputs (`out-*` directories) are not in the repository. The "Notes from completed steps" of [the DEM and vegetation plan](specs/plans/2026-11-25-dem-ign-and-vegetation-height.md) and of [the PDAL/GDAL rewrite plan](specs/plans/2026-11-24-pdal-gdal-rust-rewrite.md) list them, with what each one tests.
 

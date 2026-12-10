@@ -1,13 +1,14 @@
 //! Vectorizes the cliffs into ISOM features for the OCAD export.
 //!
-//! The cells steeper than `cliff_threshold_1`, which `cliffs.png` draws as
-//! dots, are grouped into 8-connected components. Each component becomes:
+//! The cells steeper than `cliff_threshold_1`, which the cliff layer of the
+//! map draws as dots, are grouped into 8-connected components. Each
+//! component becomes:
 //!
 //! - a 205 large boulder when it fits in the symbol and stands above most
 //!   of the ground around it,
 //! - else 206 gigantic boulder or rock pillar areas, for its parts wider
 //!   than a 202 line that are larger than the 205 symbol. They are drawn as
-//!   large as the dots of `cliffs.png` would draw them,
+//!   large as the dots of the cliff layer would draw them,
 //! - and 202 cliff lines along the middle of the rest of its steep band,
 //!   from the edge of the areas, when they are long enough. A small
 //!   component that does not stand above the ground around it, like a short
@@ -242,7 +243,7 @@ impl Window {
         components
     }
 
-    /// Whether `cliffs.png` draws each cell black: whether it is under the
+    /// Whether the cliff layer draws each cell black: whether it is under the
     /// dot of a `steep` cell, a large one when the cell is steeper than
     /// `threshold_2`.
     fn dots(self, steep: &[bool], slopes: &[f32], threshold_2: f32) -> Vec<bool> {
@@ -323,7 +324,7 @@ fn vectorize_cliffs(
         }
     }
 
-    // 206 areas: where the dots of `cliffs.png` merge into black wider than
+    // 206 areas: where the dots of the cliff layer merge into black wider than
     // a 202 line drawn over the large dots, the union of the discs of that
     // width that fit in it, when it is larger than the 205 symbol
     let squared_distances_to_dotless = squared_distances(
@@ -1313,7 +1314,7 @@ mod tests {
             else {
                 panic!("expected a 206 area");
             };
-            // Grown by the radius of the dots of cliffs.png
+            // Grown by the radius of the dots of the cliff layer
             let bbox = polygon.bbox();
             assert!(bbox.min.y > 8.0 && bbox.min.y < 9.0, "{bbox:?}");
             assert!(bbox.max.y > 21.0 && bbox.max.y < 22.0, "{bbox:?}");
@@ -1500,7 +1501,7 @@ mod tests {
     }
 
     #[test]
-    fn grows_the_areas_as_the_dots_of_cliffs_png() {
+    fn grows_the_areas_as_the_dots_of_the_cliff_layer() {
         // The band of `draws_a_wide_steep_band_as_a_gigantic_boulder_area`,
         // whose cells are drawn as small dots below `cliff_threshold_2`
         let band = |_: f64, y: f64| ((y - 10.0) * 2.75).clamp(0.0, 27.5);

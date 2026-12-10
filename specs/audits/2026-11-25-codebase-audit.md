@@ -539,4 +539,13 @@ No significant issue was found.
 - A9: split the Pullautin port into pure steps.
 - M4: dependency upgrades with `cargo-deny`.
 
+What phase 4 left for later:
+
+- **`skia-safe` is still 0.75.** Upgrading to 0.158 takes:
+  - a `cargo update -p prettyplease --precise 0.3.0` pin, because bindgen 0.73 resolves `syn` 3 with a `prettyplease` on `syn` 2, which doesn't compile;
+  - porting `src/map/canvas.rs` to `PathBuilder`, since `Path` lost `move_to`, `line_to` and `close`. Use `new_with_fill_type(EvenOdd)` for the polygons with holes.
+
+  It changes 0.002 to 0.03% of the pixels of `full-map.png`: single antialiased pixels along nearly horizontal building and road edges. Phase 4 must not change the output, so the upgrade needs its own change, with a visual check of the maps.
+- **A4 is only done for the PNG map.** The OCAD export still maps the symbols with its own functions, `get_line_symbol_numbers` and the others in `src/ocad/export.rs`, so the style table isn't yet the single list of symbols. The vegetation, contour and cliff layers are still drawn with `image` and `imageproc`, then copied into Skia. Two raster libraries remain, without the PNG encoding and decoding.
+
 Phases 1 and 2 change the rendered output only where they fix a bug, and phases 3 and 4 should not change it at all. Compare against the reference `out-*` renders with `examples/compare_images.rs` before merging, as the earlier plans did.
