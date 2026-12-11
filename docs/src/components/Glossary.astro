@@ -1,6 +1,6 @@
 ---
 import { Icon } from "@astrojs/starlight/components";
-import { getCollection } from "astro:content";
+import { getCollection, render } from "astro:content";
 
 const glossaryEntries = await getCollection("glossary");
 ---
@@ -11,11 +11,11 @@ const glossaryEntries = await getCollection("glossary");
       entry1.data.defaultLabel.localeCompare(entry2.data.defaultLabel)
     )
     .map(async (entry) => {
-      const { Content } = await entry.render();
+      const { Content } = await render(entry);
 
       return (
         <>
-          <h2 id={entry.slug}>{entry.data.defaultLabel}</h2>
+          <h2 id={entry.id}>{entry.data.defaultLabel}</h2>
 
           <Content />
 

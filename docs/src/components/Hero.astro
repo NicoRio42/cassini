@@ -1,6 +1,5 @@
 ---
 import { Image } from 'astro:assets';
-import type { Props } from "@astrojs/starlight/props";
 import { LinkButton } from "@astrojs/starlight/components";
 import InstallCommand from "./InstallCommand.astro";
 
@@ -12,7 +11,7 @@ import InstallCommand from "./InstallCommand.astro";
 // Starlight's PAGE_TITLE_ID, which isn't exported.
 const PAGE_TITLE_ID = "_top";
 
-const { data } = Astro.props.entry;
+const { data } = Astro.locals.starlightRoute.entry;
 const { title = data.title, tagline, image, actions = [] } = data.hero || {};
 
 const imageAttrs = {
@@ -43,6 +42,7 @@ if (image) {
 		darkImage && (
 			<Image
 				src={darkImage}
+				fetchpriority={lightImage ? undefined : 'high'}
 				{...imageAttrs}
 				class:list={{ 'light:sl-hidden': Boolean(lightImage) }}
 			/>

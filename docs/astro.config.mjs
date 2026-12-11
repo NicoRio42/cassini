@@ -1,5 +1,6 @@
 import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
+import { unified } from "@astrojs/markdown-remark";
 import rehypeExternalLinks from "rehype-external-links";
 
 // https://astro.build/config
@@ -11,9 +12,13 @@ export default defineConfig({
         dark: "./src/assets/logo-dark.svg",
         light: "./src/assets/logo-light.svg",
       },
-      social: {
-        github: "https://github.com/NicoRio42/cassini",
-      },
+      social: [
+        {
+          icon: "github",
+          label: "GitHub",
+          href: "https://github.com/NicoRio42/cassini",
+        },
+      ],
       sidebar: [
         { label: "The what and the why", link: "/what-and-why" },
         {
@@ -48,12 +53,16 @@ export default defineConfig({
       ],
       favicon: "favicon.ico",
       components: {
-        PageSidebar: "./src/components/PageSidebar.astro",
         Head: "./src/components/Head.astro",
         Hero: "./src/components/Hero.astro",
       },
       customCss: ["./src/styles/custom.css"],
+      routeMiddleware: "./src/routeData.ts",
     }),
   ],
-  markdown: { rehypePlugins: [[rehypeExternalLinks, { target: "_blank" }]] },
+  markdown: {
+    processor: unified({
+      rehypePlugins: [[rehypeExternalLinks, { target: "_blank" }]],
+    }),
+  },
 });

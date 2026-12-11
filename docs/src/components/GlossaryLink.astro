@@ -1,9 +1,9 @@
 ---
-import { getEntry, type CollectionEntry } from "astro:content";
+import { getEntry, render, type CollectionEntry } from "astro:content";
 import { Icon } from "@astrojs/starlight/components";
 
 export interface Props {
-  slug: CollectionEntry<"glossary">["slug"];
+  slug: CollectionEntry<"glossary">["id"];
   label?: string;
 }
 
@@ -13,11 +13,11 @@ if (glossaryEntry === undefined) {
   throw new Error("There is no glossary entry for this key.");
 }
 
-const { Content } = await glossaryEntry.render();
+const { Content } = await render(glossaryEntry);
 ---
 
 <glossary-link>
-  <a href={`/reference/glossary#${glossaryEntry.slug}`} class="link">
+  <a href={`/reference/glossary#${glossaryEntry.id}`} class="link">
     <span class="link-content"
       >{Astro.props.label ?? glossaryEntry.data.defaultLabel}</span
     ><Icon name="information" class="icon" />
@@ -26,7 +26,7 @@ const { Content } = await glossaryEntry.render();
   <template class="card">
     <p class="glossary-link">
       <span>
-        <a href={`/reference/glossary#${glossaryEntry.slug}`}>
+        <a href={`/reference/glossary#${glossaryEntry.id}`}>
           Go to glossary
         </a>&nbsp;<Icon name="right-arrow" class="icon arrow-icon" />
       </span>
