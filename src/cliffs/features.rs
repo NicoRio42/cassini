@@ -120,12 +120,7 @@ pub fn get_cliff_features(
 
     let start = Instant::now();
 
-    let tile_extent = Extent {
-        min_x: tile.min_x as f64,
-        min_y: tile.min_y as f64,
-        max_x: tile.max_x as f64,
-        max_y: tile.max_y as f64,
-    };
+    let tile_extent = Extent::of_tile(tile);
     let grid = Window::around(&tile_extent);
     let slopes = read_window(slopes, &tile.artifacts().slopes(), &tile_extent, grid)?;
     let dem = read_window(

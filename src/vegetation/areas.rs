@@ -117,12 +117,7 @@ pub fn get_vegetation_features(
     let mut fields = VegetationFields::compute(tile, rasters, config, undergrowth_mode)?;
     fields.generalise();
 
-    let tile_extent = Extent {
-        min_x: tile.min_x as f64,
-        min_y: tile.min_y as f64,
-        max_x: tile.max_x as f64,
-        max_y: tile.max_y as f64,
-    };
+    let tile_extent = Extent::of_tile(tile);
     let window = Extent {
         min_x: tile_extent.min_x - MARGIN as f64,
         min_y: tile_extent.min_y - MARGIN as f64,

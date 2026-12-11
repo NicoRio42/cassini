@@ -12,7 +12,7 @@ use std::{ffi::OsString, num::NonZeroUsize, path::PathBuf, sync::Arc};
 use crate::{
     error::{CassiniError, Result},
     ocad::{
-        export::{check_template, hide_raw_contours},
+        export::{check_template, hide_raw_contours, OcadExport},
         ocd::OcdTemplate,
     },
 };
@@ -310,10 +310,7 @@ pub struct OcadOptions {
     /// Douglas–Peucker tolerance in metres for the vegetation areas, the
     /// cliffs and the contours of the base map, 0 to keep every traced vertex.
     pub simplify_tolerance: f64,
-    /// Export a base map for mappers: the form lines whole, the contours
-    /// every metre, no cliffs, boulders nor vegetation areas, and the slope and
-    /// vegetation images as background maps.
-    pub base_map: bool,
+    pub export: OcadExport,
 }
 
 impl OcadOptions {
@@ -324,15 +321,20 @@ impl OcadOptions {
             return Ok(None);
         }
 
+        let export = if args.ocad_base_map {
+            OcadExport::BaseMap
+        } else {
+            OcadExport::Map
+        };
         let mut template = OcdTemplate::load(args.ocad_template.as_deref())?;
-        check_template(&template, args.ocad_base_map)?;
-        if args.ocad_base_map {
+        check_template(&template, export)?;
+        if export == OcadExport::BaseMap {
             hide_raw_contours(&mut template);
         }
         Ok(Some(Self {
             template: Arc::new(template),
             simplify_tolerance: args.ocad_simplify,
-            base_map: args.ocad_base_map,
+            export,
         }))
     }
 }

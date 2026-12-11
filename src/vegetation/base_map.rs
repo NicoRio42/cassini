@@ -9,8 +9,8 @@ use super::{
 use crate::{
     config::Config,
     constants::VEGETATION_BLOCK_SIZE,
-    error::{Result, ResultContext},
-    geo::world_file::WorldFile,
+    error::Result,
+    geo::world_file::{save_georeferenced_png, WorldFile},
     map::style::{GREEN_3, PURPLE, TRANSPARENT, YELLOW},
     tile::{BaseMapImage, Tile},
 };
@@ -43,11 +43,11 @@ pub fn write_vegetation_images(
 
     let interior = vegetation_interior(tile, rasters)?;
     let images = vegetation_images(rasters, interior, config);
-    let world_file = WorldFile {
-        pixel_size: VEGETATION_BLOCK_SIZE,
-        center_x: tile.min_x as f64 + VEGETATION_BLOCK_SIZE / 2.0,
-        center_y: tile.max_y as f64 - VEGETATION_BLOCK_SIZE / 2.0,
-    };
+    let world_file = WorldFile::from_north_west_corner(
+        tile.min_x as f64,
+        tile.max_y as f64,
+        VEGETATION_BLOCK_SIZE,
+    );
     let artifacts = tile.artifacts();
     let kinds = [
         BaseMapImage::HighVegetation,
@@ -55,14 +55,12 @@ pub fn write_vegetation_images(
         BaseMapImage::LowVegetation,
     ];
     for (image, kind) in images.iter().zip(kinds) {
-        let png_path = artifacts.base_map_png(kind);
-        image
-            .save(&png_path)
-            .context(format!("could not save `{}`", png_path.display()))?;
-        let pgw_path = artifacts.base_map_pgw(kind);
-        world_file
-            .write(&pgw_path)
-            .context(format!("could not create `{}`", pgw_path.display()))?;
+        save_georeferenced_png(
+            image,
+            world_file,
+            &artifacts.base_map_png(kind),
+            &artifacts.base_map_pgw(kind),
+        )?;
     }
 
     info!(
@@ -92,22 +90,12 @@ fn vegetation_images(
     // data counting as dense, as on the map.
     let radius = HIGH_VEGETATION_CLEARING_RADIUS;
     let window = interior.expanded(radius);
-    let high = rasters
-        .densities(
-            window,
-            config,
-            &UndergrowthMode::None,
-            NoDataHandling::AsDense,
-        )
-        .high;
+    let high = rasters.high_vegetation(window, config, NoDataHandling::AsDense);
     let mut open = vec![true; width * height];
     for y in 0..window.height {
         for x in 0..window.width {
-            let is_in_tile =
-                (radius..radius + width).contains(&x) && (radius..radius + height).contains(&y);
-            // Without data next to the tile, nothing is known to clear.
             if !high[y * window.width + x]
-                || !(is_in_tile || rasters.has_data(window.x + x, window.y + y))
+                || !rasters.clears_open_land(interior, window.x + x, window.y + y)
             {
                 continue;
             }

@@ -857,6 +857,21 @@ pub(crate) mod tests {
         color: i16,
     }
 
+    /// The file names of the background maps of the OCD file `bytes`, in
+    /// the order of the file.
+    pub(crate) fn background_map_file_names(bytes: &[u8]) -> Vec<String> {
+        OcdTemplate::parse(bytes, Path::new("test.ocd"))
+            .unwrap()
+            .strings
+            .iter()
+            .filter(|string| string.string_type == BACKGROUND_MAP_STRING_TYPE)
+            .map(|string| {
+                let parameters = decode_parameter_string(&string.data);
+                parameters.split('\t').next().unwrap().to_owned()
+            })
+            .collect()
+    }
+
     pub(crate) fn read_objects(bytes: &[u8]) -> Vec<WrittenObject> {
         let reader = ByteReader {
             bytes,

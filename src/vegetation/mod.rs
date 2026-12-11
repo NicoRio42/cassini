@@ -125,6 +125,36 @@ impl VegetationRasters {
             .all(|image| image.pixels[index] != NO_DATA)
     }
 
+    /// Whether the high vegetation of the cell at `x` and `y` clears the open
+    /// land around it, the tile being `interior`: within the tile, and next
+    /// to it where there is data. Without data next to the tile, nothing is
+    /// known to clear.
+    pub(crate) fn clears_open_land(&self, interior: RasterInterior, x: usize, y: usize) -> bool {
+        interior.contains(x, y) || self.has_data(x, y)
+    }
+
+    /// Whether each cell of `window` is high vegetation, which clears open
+    /// land around it: the minimum of its 3 x 3 cells is above the yellow
+    /// threshold, the cells without data counting as `no_data` says.
+    pub(crate) fn high_vegetation(
+        &self,
+        window: RasterInterior,
+        config: &Config,
+        no_data: NoDataHandling,
+    ) -> Vec<bool> {
+        let raster_width = self.high.width as usize;
+        window
+            .cells()
+            .map(|(x, y)| {
+                (matches!(no_data, NoDataHandling::AsDense) || self.has_data(x, y))
+                    // No data is the largest value, so the minimum ignores it
+                    // next to cells with data
+                    && minimum_3_by_3(&self.high.pixels, raster_width, x, y)
+                        > config.yellow_threshold as u8
+            })
+            .collect()
+    }
+
     /// Computes the densities the vegetation is classified from, for both the
     /// PNG renderer and the OCAD export.
     pub(crate) fn densities(
@@ -188,26 +218,14 @@ impl VegetationRasters {
         )
         .then(|| blur(&low, None, LOW_DENSITY_BLUR_RADIUS));
 
-        let sources = (0..window.height)
-            .flat_map(|y| (0..window.width).map(move |x| (window.x + x, window.y + y)));
-        let valid: Vec<bool> = sources
-            .clone()
+        let valid: Vec<bool> = window
+            .cells()
             .map(|(x, y)| raster_valid[y * raster_width + x] != 0)
-            .collect();
-        // No data is the largest value, so the minimum ignores it next to
-        // cells with data
-        let high = sources
-            .zip(&valid)
-            .map(|((x, y), valid)| {
-                (*valid || matches!(no_data, NoDataHandling::AsDense))
-                    && minimum_3_by_3(&self.high.pixels, raster_width, x, y)
-                        > config.yellow_threshold as u8
-            })
             .collect();
 
         VegetationDensities {
             valid,
-            high,
+            high: self.high_vegetation(window, config, no_data),
             green,
             low: low_density,
         }
@@ -276,10 +294,6 @@ pub fn render_vegetation(
     let window = interior.expanded(margin);
     let classification = classify_vegetation(rasters, window, config, undergrowth_mode);
     let window_extent = rasters.window_extent(window);
-    let is_in_tile = |x: usize, y: usize| {
-        (margin..margin + interior.width).contains(&x)
-            && (margin..margin + interior.height).contains(&y)
-    };
 
     // The cells cover each pixel of the image once, so the drawing order does
     // not matter.
@@ -287,9 +301,8 @@ pub fn render_vegetation(
         for x in 0..classification.width {
             let index = y * classification.width + x;
 
-            // Without data next to the tile, nothing is known to clear.
             if classification.high[index] != 0
-                && (is_in_tile(x, y) || rasters.has_data(window.x + x, window.y + y))
+                && rasters.clears_open_land(interior, window.x + x, window.y + y)
             {
                 draw_filled_ellipse_mut(
                     &mut base_vegetation_img,
@@ -365,6 +378,16 @@ impl RasterInterior {
             width: self.width + 2 * margin,
             height: self.height + 2 * margin,
         }
+    }
+
+    /// Whether the raster cell at `x` and `y` is in the window.
+    fn contains(self, x: usize, y: usize) -> bool {
+        (self.x..self.x + self.width).contains(&x) && (self.y..self.y + self.height).contains(&y)
+    }
+
+    /// The raster coordinates of the cells of the window, row by row.
+    fn cells(self) -> impl Iterator<Item = (usize, usize)> + Clone {
+        (0..self.height).flat_map(move |y| (0..self.width).map(move |x| (self.x + x, self.y + y)))
     }
 }
 

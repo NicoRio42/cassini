@@ -5,12 +5,13 @@ use crate::cliffs::slopes::{create_slopes, write_slope_image};
 use crate::config::Config;
 use crate::contours::base_map::get_raw_contour_features;
 use crate::contours::extract::create_raw_contours;
-use crate::contours::generate_contours_with_pullautin_algorithme;
+use crate::contours::{generate_contours_with_pullautin_algorithme, FormLineFeatures};
 use crate::error::{CassiniError, Result, ResultContext};
 use crate::files::{remove_artifacts, remove_shapefile_artifact};
 use crate::geo::transform::RenderTransform;
 use crate::map::features::MapFeature;
 use crate::map::renderer::{render_map, RasterLayers};
+use crate::ocad::export::OcadExport;
 use crate::pipeline::options::RenderOptions;
 use crate::raster::grid::Grid;
 use crate::tile::{ShapefileArtifact, Stage, TileArtifacts, TileId};
@@ -51,7 +52,10 @@ pub fn render_tile_map(
     }
 
     let transform = RenderTransform::for_tile(tile, config);
-    let base_map = options.ocad.as_ref().filter(|ocad| ocad.base_map);
+    let export = options
+        .ocad
+        .as_ref()
+        .map(|ocad| (ocad.export, ocad.simplify_tolerance));
 
     // Nothing of a previous render in the same directory may be left, not
     // even an optional layer that this run does not write.
@@ -60,52 +64,44 @@ pub fn render_tile_map(
     // The layers of the map are drawn once the features of the OCAD export
     // are vectorized, which needs more memory than anything else.
     let vegetation_rasters = VegetationRasters::read(tile, neighbor_tiles)?;
-    // The OCAD export without the base map.
-    let map_ocad = options.ocad.as_ref().filter(|ocad| !ocad.base_map);
-    if base_map.is_some() {
-        write_vegetation_images(tile, &vegetation_rasters, config)?;
-    }
-    let vegetation_features = match map_ocad {
-        Some(ocad) => get_vegetation_features(
+    let vegetation_features = match export {
+        Some((OcadExport::Map, simplify_tolerance)) => get_vegetation_features(
             tile,
             &vegetation_rasters,
             config,
             &options.undergrowth_mode,
-            ocad.simplify_tolerance,
+            simplify_tolerance,
         )?,
+        Some((OcadExport::BaseMap, _)) => {
+            write_vegetation_images(tile, &vegetation_rasters, config)?;
+            vec![]
+        }
         None => vec![],
     };
 
     let dem_with_buffer = read_dem_with_buffer(tile)?;
     let raw_contours = create_raw_contours(tile, &dem_with_buffer)?;
-    let base_map_contour_features = match base_map {
-        Some(ocad) => get_raw_contour_features(tile, &dem_with_buffer, ocad.simplify_tolerance),
-        None => vec![],
-    };
     create_slopes(tile, &dem_with_buffer)?;
     let slopes = Grid::<f32>::read_geotiff(&tile.artifacts().slopes())?;
-    if base_map.is_some() {
-        write_slope_image(tile, &slopes)?;
-    }
-    let cliff_features = match map_ocad {
-        Some(ocad) => get_cliff_features(
-            tile,
-            &slopes,
-            &dem_with_buffer,
-            config,
-            ocad.simplify_tolerance,
-        )?,
+    let relief_features = match export {
+        Some((OcadExport::Map, simplify_tolerance)) => {
+            get_cliff_features(tile, &slopes, &dem_with_buffer, config, simplify_tolerance)?
+        }
+        Some((OcadExport::BaseMap, simplify_tolerance)) => {
+            write_slope_image(tile, &slopes)?;
+            get_raw_contour_features(tile, &dem_with_buffer, simplify_tolerance)
+        }
         None => vec![],
     };
     drop(dem_with_buffer);
     let cliffs_image = render_cliffs(tile, &slopes, &transform, config);
     drop(slopes);
-    let (contours_image, contour_features) = generate_contours_with_pullautin_algorithme(
-        tile,
-        raw_contours,
-        &transform,
-        base_map.is_some(),
-    )?;
+    let formlines = match export {
+        Some((OcadExport::BaseMap, _)) => FormLineFeatures::Whole,
+        Some((OcadExport::Map, _)) | None => FormLineFeatures::KeptParts,
+    };
+    let (contours_image, contour_features) =
+        generate_contours_with_pullautin_algorithme(tile, raw_contours, &transform, formlines)?;
     let vegetation_images = render_vegetation(
         tile,
         &vegetation_rasters,
@@ -153,9 +149,8 @@ pub fn render_tile_map(
     }
 
     let mut features = vegetation_features;
-    features.extend(cliff_features);
+    features.extend(relief_features);
     features.extend(contour_features);
-    features.extend(base_map_contour_features);
     features.extend(osm_features);
     Ok(Some(features))
 }

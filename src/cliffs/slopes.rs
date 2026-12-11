@@ -2,8 +2,9 @@
 //! drawn from, and the slope image of the base map exported to OCAD.
 
 use crate::{
-    error::{Result, ResultContext},
-    geo::world_file::WorldFile,
+    error::{CassiniError, Result},
+    geo::world_file::{save_georeferenced_png, WorldFile},
+    map::features::Extent,
     raster::grid::{Compression, Grid},
     tile::{BaseMapImage, Tile},
 };
@@ -42,33 +43,53 @@ pub fn create_slopes(tile: &Tile, dem_with_buffer: &Grid<f32>) -> Result<()> {
 /// per cell, white on flat ground and darker on steeper ground, black from
 /// 45°, and white where the slope is unknown.
 pub fn write_slope_image(tile: &Tile, slopes: &Grid<f32>) -> Result<()> {
-    let image = slope_image(tile, slopes);
-    let png_path = tile.artifacts().base_map_png(BaseMapImage::Slopes);
-    image
-        .save(&png_path)
-        .context(format!("could not save `{}`", png_path.display()))?;
-
-    let world_file = WorldFile {
-        pixel_size: slopes.resolution,
-        center_x: tile.min_x as f64 + slopes.resolution / 2.0,
-        center_y: tile.max_y as f64 - slopes.resolution / 2.0,
-    };
-    let pgw_path = tile.artifacts().base_map_pgw(BaseMapImage::Slopes);
-    world_file
-        .write(&pgw_path)
-        .context(format!("could not create `{}`", pgw_path.display()))
+    save_georeferenced_png(
+        &slope_image(tile, slopes)?,
+        WorldFile::from_north_west_corner(tile.min_x as f64, tile.max_y as f64, slopes.resolution),
+        &tile.artifacts().base_map_png(BaseMapImage::Slopes),
+        &tile.artifacts().base_map_pgw(BaseMapImage::Slopes),
+    )
 }
 
-/// The slope image of `tile`, cropped from `slopes`.
-fn slope_image(tile: &Tile, slopes: &Grid<f32>) -> GrayImage {
-    let cells = |meters: f64| (meters / slopes.resolution).round() as u32;
-    let first_col = cells(tile.min_x as f64 - slopes.min_x);
-    let first_row = cells(slopes.max_y - tile.max_y as f64);
-    GrayImage::from_fn(
-        cells((tile.max_x - tile.min_x) as f64),
-        cells((tile.max_y - tile.min_y) as f64),
+/// The slope image of `tile`, cropped from `slopes`. Fails unless `slopes`
+/// covers the tile, with cells aligned on its edges.
+fn slope_image(tile: &Tile, slopes: &Grid<f32>) -> Result<GrayImage> {
+    let extent = Extent::of_tile(tile);
+    // The number of cells in `meters`, if it is a whole number.
+    let cells = |meters: f64| {
+        let cells = meters / slopes.resolution;
+        ((cells - cells.round()).abs() < 1e-6).then_some(cells.round())
+    };
+    let (
+        Some(first_col),
+        Some(first_row),
+        Some(width),
+        Some(height),
+        Some(last_col),
+        Some(last_row),
+    ) = (
+        cells(extent.min_x - slopes.min_x),
+        cells(slopes.max_y - extent.max_y),
+        cells(extent.max_x - extent.min_x),
+        cells(extent.max_y - extent.min_y),
+        cells(slopes.max_x() - extent.max_x),
+        cells(extent.min_y - slopes.min_y()),
+    )
+    else {
+        return Err(slopes_mismatch(tile, "are not aligned on the tile edges"));
+    };
+    if [first_col, first_row, last_col, last_row]
+        .iter()
+        .any(|cells| *cells < 0.0)
+    {
+        return Err(slopes_mismatch(tile, "do not cover the tile"));
+    }
+    let (first_col, first_row) = (first_col as usize, first_row as usize);
+    Ok(GrayImage::from_fn(
+        width as u32,
+        height as u32,
         |col, row| {
-            let slope = slopes.get((first_col + col) as usize, (first_row + row) as usize);
+            let slope = slopes.get(first_col + col as usize, first_row + row as usize);
             let steepness = if slopes.has_data(slope) {
                 (slope / SLOPE_IMAGE_MAX_DEGREES).clamp(0.0, 1.0)
             } else {
@@ -76,7 +97,15 @@ fn slope_image(tile: &Tile, slopes: &Grid<f32>) -> GrayImage {
             };
             Luma([(255.0 * (1.0 - steepness)).round() as u8])
         },
-    )
+    ))
+}
+
+/// The error of the slopes of `tile` that `message`.
+fn slopes_mismatch(tile: &Tile, message: &str) -> CassiniError {
+    CassiniError::InvalidArtifact {
+        path: tile.artifacts().slopes(),
+        message: format!("the slopes {message}"),
+    }
 }
 
 /// The slope of `dem` in degrees, with Horn's method, as `gdaldem slope`
@@ -170,9 +199,44 @@ mod tests {
             slopes.set(2 + index % 2, 2 + index / 2, slope);
         }
 
-        let image = slope_image(&tile, &slopes);
+        let image = slope_image(&tile, &slopes).unwrap();
 
         assert_eq!(image.dimensions(), (2, 4));
         assert_eq!(image.into_raw(), [255, 204, 128, 0, 0, 255, 85, 249]);
+    }
+
+    #[test]
+    fn needs_slopes_covering_the_tile_on_its_cells() {
+        let tile = |min_x: i64, max_y: i64| Tile {
+            lidar_dir_path: "lidar".into(),
+            render_dir_path: "render".into(),
+            min_x,
+            min_y: max_y - 2,
+            max_x: min_x + 1,
+            max_y,
+        };
+        // 3 m x 4 m, from (1000, 1996) to (1003, 2000).
+        let slopes = grid(6, 8, vec![0.0; 48]);
+        let message = |tile: Tile| match slope_image(&tile, &slopes) {
+            Err(CassiniError::InvalidArtifact { message, .. }) => message,
+            other => panic!("unexpected {other:?}"),
+        };
+
+        assert!(slope_image(&tile(1000, 2000), &slopes).is_ok());
+        assert!(slope_image(&tile(1002, 1998), &slopes).is_ok());
+        for outside in [
+            tile(999, 2000),
+            tile(1003, 2000),
+            tile(1000, 2001),
+            tile(1000, 1997),
+        ] {
+            assert!(message(outside).contains("do not cover"));
+        }
+        let mut misaligned = grid(6, 8, vec![0.0; 48]);
+        misaligned.min_x += 0.25;
+        assert!(matches!(
+            slope_image(&tile(1001, 2000), &misaligned),
+            Err(CassiniError::InvalidArtifact { message, .. }) if message.contains("aligned")
+        ));
     }
 }

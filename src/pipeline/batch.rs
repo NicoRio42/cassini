@@ -12,15 +12,15 @@ use crate::{
     },
     net::overpass::download_osm_file_if_missing,
     ocad::export::{
-        get_background_map, get_batch_georeferencing, prepare_tile_for_merge,
-        write_merged_ocd_file, MERGED_OCD_FILE_NAME,
+        get_base_map_backgrounds, get_batch_georeferencing, prepare_tile_for_merge,
+        write_merged_ocd_file, OcadExport, MERGED_OCD_FILE_NAME,
     },
     ocad::ocd::{Georeferencing, OcdTemplate},
     pipeline::merge::{merge_base_map_images, merge_maps, MERGED_MAP_PREFIX},
     pipeline::options::RenderOptions,
     pipeline::render::{remove_render_step_files, render_tile_map},
     raster::grid::GridExtent,
-    tile::{Artifact, BaseMapImage, Stage, Tile, TileId, TileWithNeighbors},
+    tile::{Artifact, Stage, Tile, TileId, TileWithNeighbors},
 };
 use log::{info, warn};
 use std::{
@@ -58,8 +58,9 @@ struct MergedOcadExport {
     template: Arc<OcdTemplate>,
     /// The tiles are exported in the coordinates of the merged file.
     georeferencing: Georeferencing,
-    /// The merged slope and vegetation images are its background maps.
-    base_map: bool,
+    /// The merged slope and vegetation images are the background maps of the
+    /// base map.
+    export: OcadExport,
 }
 
 pub fn batch(request: BatchRequest) -> Result<()> {
@@ -102,7 +103,7 @@ pub fn batch(request: BatchRequest) -> Result<()> {
             Ok(MergedOcadExport {
                 template: ocad.template.clone(),
                 georeferencing: get_batch_georeferencing(&ocad.template, get_batch_extent(&tiles))?,
-                base_map: ocad.base_map,
+                export: ocad.export,
             })
         })
         .transpose()?;
@@ -155,19 +156,11 @@ pub fn batch(request: BatchRequest) -> Result<()> {
     )?;
 
     if let Some(export) = &ocad_export {
-        let backgrounds = if export.base_map {
-            // OCAD draws the first one on top.
-            let mut backgrounds = vec![];
-            for image in BaseMapImage::ALL.into_iter().rev() {
-                for (path, extent) in
-                    merge_base_map_images(output_dir, &tiles, get_batch_extent(&tiles), image)?
-                {
-                    backgrounds.push(get_background_map(&path, &extent)?);
-                }
+        let backgrounds = match export.export {
+            OcadExport::BaseMap => {
+                get_base_map_backgrounds(|image| merge_base_map_images(output_dir, &tiles, image))?
             }
-            backgrounds
-        } else {
-            vec![]
+            OcadExport::Map => vec![],
         };
         write_merged_ocd_file(
             output_dir,
@@ -688,13 +681,20 @@ mod tests {
         lidar::dem_with_buffer::read_dem_with_buffer,
         lidar::{
             test_tiles::{
-                counts_in, vegetation_counts, write_tile, write_tile_at, CELLS, MIN_X, MIN_Y,
-                POINTS, SIDE,
+                counts_in, vegetation_counts, write_tile, write_tile_at, write_tile_with_ground,
+                CELLS, MIN_X, MIN_Y, POINTS, SIDE,
             },
             VegetationLayers,
         },
         map::style::{WHITE, YELLOW},
-        pipeline::options::RenderOptions,
+        ocad::{
+            export::get_batch_georeferencing,
+            ocd::{
+                tests::{background_map_file_names, read_objects},
+                ObjectKind,
+            },
+        },
+        pipeline::options::{OcadArgs, OcadOptions, RenderOptions},
         raster::grid::{Compression, Grid},
         tile::{Stage, Tile, TileId, TileWithNeighbors},
         vegetation::UndergrowthMode,
@@ -978,6 +978,11 @@ mod tests {
     /// Runs a batch without vectors on the tiles of `dir/in`, to `dir/out`,
     /// which it creates.
     fn render_batch(dir: &Path, config: Config) -> PathBuf {
+        render_batch_with_ocad(dir, config, None)
+    }
+
+    /// `render_batch`, with the OCAD export `ocad`.
+    fn render_batch_with_ocad(dir: &Path, config: Config, ocad: Option<OcadOptions>) -> PathBuf {
         let output = dir.join("out");
         batch(BatchRequest {
             input_dir: dir.join("in"),
@@ -990,7 +995,7 @@ mod tests {
                 undergrowth_mode: UndergrowthMode::None,
                 debug_layers: false,
                 shapefiles_dir: None,
-                ocad: None,
+                ocad,
             },
             config,
         })
@@ -1045,6 +1050,106 @@ mod tests {
         let row = merged.height() / 2;
         for col in seam as u32..seam as u32 + 3 {
             assert_eq!(*merged.get_pixel(col, row), WHITE, "column {col}");
+        }
+    }
+
+    #[test]
+    fn exports_the_base_map_with_its_images_and_contours_joined_across_tiles() {
+        // Ground rising 0.35 m every metre to the north, across two tiles west
+        // to east: contours at 101, 102 and 103 m crossing their common edge,
+        // under high vegetation in the west tile.
+        let ground = |_: f64, y: f64| 100.2 + 0.35 * y;
+        let high_vegetation: Vec<(f64, f64, f64, u8)> = high_vegetation(0..5)
+            .into_iter()
+            .map(|(x, y, _, classification)| (x, y, 125.0, classification))
+            .collect();
+        let export = |base_map: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            let input = dir.path().join("in");
+            std::fs::create_dir(&input).unwrap();
+            write_tile_with_ground(&input.join("a.laz"), (0.0, 0.0), ground, &high_vegetation);
+            write_tile_with_ground(&input.join("b.laz"), (SIDE, 0.0), ground, &[]);
+            let ocad = OcadOptions::load(&OcadArgs {
+                ocad: true,
+                ocad_template: None,
+                ocad_simplify: 0.5,
+                ocad_base_map: base_map,
+            })
+            .unwrap();
+            let template = ocad.as_ref().unwrap().template.clone();
+            let output = render_batch_with_ocad(dir.path(), Config::default(), ocad);
+            (dir, output, template)
+        };
+
+        // The map: vegetation areas, without the base map.
+        let (_dir, output, _) = export(false);
+        let bytes = std::fs::read(output.join("merged-map.ocd")).unwrap();
+        assert!(background_map_file_names(&bytes).is_empty());
+        let objects = read_objects(&bytes);
+        assert!(objects
+            .iter()
+            .any(|written| written.object.kind == ObjectKind::Area));
+        assert!(!objects
+            .iter()
+            .any(|written| [101002, 103002].contains(&written.object.symbol)));
+
+        let (_dir, output, template) = export(true);
+        for name in [
+            "slopes",
+            "high-vegetation",
+            "medium-vegetation",
+            "low-vegetation",
+        ] {
+            let png = output.join(format!("merged-map-{name}.png"));
+            let expected = if name == "slopes" { (40, 20) } else { (20, 10) };
+            assert_eq!(image::image_dimensions(&png).unwrap(), expected, "{name}");
+            assert!(output.join(format!("merged-map-{name}.pgw")).exists());
+        }
+        let bytes = std::fs::read(output.join("merged-map.ocd")).unwrap();
+        assert_eq!(
+            background_map_file_names(&bytes),
+            [
+                "merged-map-low-vegetation.png",
+                "merged-map-medium-vegetation.png",
+                "merged-map-high-vegetation.png",
+                "merged-map-slopes.png"
+            ]
+        );
+        let objects = read_objects(&bytes);
+        // No cliffs, boulders nor vegetation areas.
+        assert!(objects
+            .iter()
+            .all(|written| written.object.kind == ObjectKind::Line));
+        // The contours every metre, each joined across the common edge of the
+        // tiles.
+        let georeferencing = get_batch_georeferencing(
+            &template,
+            (
+                MIN_X as i64,
+                MIN_Y as i64,
+                (MIN_X + 2.0 * SIDE) as i64,
+                (MIN_Y + SIDE) as i64,
+            ),
+        )
+        .unwrap();
+        let (seam, _) = georeferencing.to_ocd(MIN_X + SIDE, MIN_Y).unwrap();
+        let raw_contours: Vec<_> = objects
+            .iter()
+            .map(|written| &written.object)
+            .filter(|object| object.symbol == 101002)
+            .collect();
+        let crossing = raw_contours
+            .iter()
+            .filter(|object| {
+                object.points.iter().any(|point| point.x < seam)
+                    && object.points.iter().any(|point| point.x > seam)
+            })
+            .count();
+        assert_eq!(crossing, 3, "{} contours every metre", raw_contours.len());
+        for object in &raw_contours {
+            for end in [object.points.first(), object.points.last()] {
+                assert_ne!(end.unwrap().x, seam, "a contour ends on the common edge");
+            }
         }
     }
 

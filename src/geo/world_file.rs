@@ -1,3 +1,5 @@
+use crate::error::{Result, ResultContext};
+use image::{EncodableLayout, ImageBuffer, Pixel, PixelWithColorType};
 use std::path::Path;
 
 /// The georeferencing of an image without rotation, in a world file: an
@@ -14,9 +16,39 @@ pub struct WorldFile {
 }
 
 impl WorldFile {
+    /// The georeferencing of an image of pixels `pixel_size` metres wide,
+    /// whose north-west corner is at (`min_x`, `max_y`).
+    pub fn from_north_west_corner(min_x: f64, max_y: f64, pixel_size: f64) -> Self {
+        Self {
+            pixel_size,
+            center_x: min_x + pixel_size / 2.0,
+            center_y: max_y - pixel_size / 2.0,
+        }
+    }
+
     pub fn write(&self, path: &Path) -> std::io::Result<()> {
         std::fs::write(path, self.to_string())
     }
+}
+
+/// Saves `image` to `png_path`, and `world_file`, its georeferencing, to
+/// `pgw_path`.
+pub fn save_georeferenced_png<P>(
+    image: &ImageBuffer<P, Vec<P::Subpixel>>,
+    world_file: WorldFile,
+    png_path: &Path,
+    pgw_path: &Path,
+) -> Result<()>
+where
+    P: Pixel + PixelWithColorType,
+    [P::Subpixel]: EncodableLayout,
+{
+    image
+        .save(png_path)
+        .context(format!("could not save `{}`", png_path.display()))?;
+    world_file
+        .write(pgw_path)
+        .context(format!("could not create `{}`", pgw_path.display()))
 }
 
 impl std::fmt::Display for WorldFile {
@@ -32,6 +64,18 @@ impl std::fmt::Display for WorldFile {
 #[cfg(test)]
 mod tests {
     use super::WorldFile;
+
+    #[test]
+    fn georeferences_an_image_from_its_north_west_corner() {
+        assert_eq!(
+            WorldFile::from_north_west_corner(1000.0, 2010.0, 2.0),
+            WorldFile {
+                pixel_size: 2.0,
+                center_x: 1001.0,
+                center_y: 2009.0,
+            }
+        );
+    }
 
     #[test]
     fn writes_the_pixel_size_and_the_centre_of_the_north_west_pixel() {

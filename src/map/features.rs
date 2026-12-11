@@ -1,3 +1,4 @@
+use crate::tile::Tile;
 use shapefile::{Point, Polygon, PolygonRing, Polyline};
 
 /// A classified map feature, in projected coordinates (EPSG:2154 metres).
@@ -40,7 +41,7 @@ pub enum LineSymbol {
     IndexContour102,
     FormLine103,
     // The contours every metre and the whole form lines of the base map are
-    // only exported to OCAD
+    // only exported to OCAD, see `LineSymbol::is_base_map_only`
     RawContour101_2,
     GeneratedFormLine103_2,
     UncrossableBodyOfWaterBankLine301_4,
@@ -86,6 +87,15 @@ impl LineSymbol {
         LineSymbol::PowerLineCablewayOrSkilift510,
         LineSymbol::Cliff202,
     ];
+
+    /// Whether only the base map of the OCAD export has the symbol, which
+    /// templates without it may lack.
+    pub const fn is_base_map_only(self) -> bool {
+        matches!(
+            self,
+            LineSymbol::RawContour101_2 | LineSymbol::GeneratedFormLine103_2
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,6 +144,16 @@ pub struct Extent {
 }
 
 impl Extent {
+    /// The extent of `tile`.
+    pub fn of_tile(tile: &Tile) -> Self {
+        Self {
+            min_x: tile.min_x as f64,
+            min_y: tile.min_y as f64,
+            max_x: tile.max_x as f64,
+            max_y: tile.max_y as f64,
+        }
+    }
+
     pub fn expanded(&self, margin: f64) -> Extent {
         Extent {
             min_x: self.min_x - margin,

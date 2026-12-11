@@ -11,10 +11,10 @@ use crate::{
     },
     map::features::Extent,
     net::overpass::download_osm_file_if_missing,
-    ocad::export::{get_background_map, write_ocd_file},
+    ocad::export::{get_base_map_backgrounds, write_ocd_file, OcadExport},
     pipeline::options::{RenderOptions, VegetationLayers},
     pipeline::render::{render_step_files, render_tile_map},
-    tile::{get_extent_from_lidar_dir_path, BaseMapImage, Tile, TileArtifacts},
+    tile::{get_extent_from_lidar_dir_path, Tile, TileArtifacts},
 };
 use std::{fs::create_dir_all, path::PathBuf};
 
@@ -163,26 +163,126 @@ fn render_and_export_tile(
 
     match (&options.ocad, features) {
         (Some(ocad), Some(features)) => {
-            let backgrounds = if ocad.base_map {
-                let extent = Extent {
-                    min_x: tile.min_x as f64,
-                    min_y: tile.min_y as f64,
-                    max_x: tile.max_x as f64,
-                    max_y: tile.max_y as f64,
-                };
-                // OCAD draws the first one on top.
-                BaseMapImage::ALL
-                    .iter()
-                    .rev()
-                    .map(|image| {
-                        get_background_map(&tile.artifacts().base_map_png(*image), &extent)
-                    })
-                    .collect::<Result<Vec<_>>>()?
-            } else {
-                vec![]
+            let backgrounds = match ocad.export {
+                OcadExport::BaseMap => get_base_map_backgrounds(|image| {
+                    Ok(vec![(
+                        tile.artifacts().base_map_png(image),
+                        Extent::of_tile(tile),
+                    )])
+                })?,
+                OcadExport::Map => vec![],
             };
             write_ocd_file(tile, &ocad.template, &backgrounds, &features)
         }
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_and_export_tile;
+    use crate::{
+        config::Config,
+        lidar::{
+            generate_dem_and_vegetation_density_tiff_images_from_laz_file,
+            test_tiles::{write_tile_with_ground, MIN_X, MIN_Y, SIDE},
+            FilledDem, VegetationLayers,
+        },
+        ocad::ocd::{
+            tests::{background_map_file_names, read_objects},
+            ObjectKind,
+        },
+        pipeline::options::{OcadArgs, OcadOptions, RenderOptions},
+        tile::{BaseMapImage, Tile},
+        vegetation::UndergrowthMode,
+    };
+
+    #[test]
+    fn exports_the_base_map_of_a_tile_with_its_images_as_background_maps() {
+        let dir = tempfile::tempdir().unwrap();
+        let laz_path = dir.path().join("tile.laz");
+        // Ground rising 0.35 m every metre to the north, under high
+        // vegetation in the west half.
+        let high_vegetation: Vec<(f64, f64, f64, u8)> = (0..5)
+            .flat_map(|col| (0..10).map(move |row| (col as f64 + 0.5, row as f64 + 0.5, 125.0, 5)))
+            .collect();
+        write_tile_with_ground(
+            &laz_path,
+            (0.0, 0.0),
+            |_, y| 100.2 + 0.35 * y,
+            &high_vegetation,
+        );
+        let tile_id = generate_dem_and_vegetation_density_tiff_images_from_laz_file(
+            &laz_path,
+            None,
+            dir.path(),
+            VegetationLayers::Height,
+            FilledDem::Write,
+        )
+        .unwrap();
+        let tile = Tile {
+            lidar_dir_path: dir.path().to_path_buf(),
+            render_dir_path: dir.path().to_path_buf(),
+            min_x: tile_id.min_x,
+            min_y: tile_id.min_y,
+            max_x: tile_id.max_x,
+            max_y: tile_id.max_y,
+        };
+        let options = RenderOptions {
+            skip_vector: true,
+            skip_520: false,
+            undergrowth_mode: UndergrowthMode::Symbol406,
+            debug_layers: false,
+            shapefiles_dir: None,
+            ocad: OcadOptions::load(&OcadArgs {
+                ocad: true,
+                ocad_template: None,
+                ocad_simplify: 0.5,
+                ocad_base_map: true,
+            })
+            .unwrap(),
+        };
+
+        render_and_export_tile(&tile, &[], &options, &Config::default()).unwrap();
+
+        let artifacts = tile.artifacts();
+        let size = |image| image::image_dimensions(artifacts.base_map_png(image)).unwrap();
+        assert_eq!(size(BaseMapImage::Slopes), (20, 20));
+        for image in [
+            BaseMapImage::HighVegetation,
+            BaseMapImage::MediumVegetation,
+            BaseMapImage::LowVegetation,
+        ] {
+            assert_eq!(size(image), (10, 10), "{image:?}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(artifacts.base_map_pgw(BaseMapImage::Slopes)).unwrap(),
+            format!(
+                "0.5000000000\n0.0\n0.0\n-0.5000000000\n{:.6}\n{:.6}",
+                MIN_X + 0.25,
+                MIN_Y + SIDE - 0.25
+            )
+        );
+
+        let bytes = std::fs::read(artifacts.full_map_ocd()).unwrap();
+        assert_eq!(
+            background_map_file_names(&bytes),
+            [
+                "low_vegetation.png",
+                "medium_vegetation.png",
+                "high_vegetation.png",
+                "slopes.png"
+            ]
+        );
+        let objects = read_objects(&bytes);
+        let symbols: Vec<i32> = objects
+            .iter()
+            .map(|written| written.object.symbol)
+            .collect();
+        assert!(symbols.contains(&101002), "{symbols:?}");
+        // No cliffs, boulders nor vegetation areas.
+        assert!(objects
+            .iter()
+            .all(|written| written.object.kind == ObjectKind::Line));
     }
 }
