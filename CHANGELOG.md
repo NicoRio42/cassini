@@ -8,6 +8,7 @@
 - `process` takes `-C/--config`, like `lidar`, `render` and `batch`.
 - `--debug-layers` option of `process`, `render` and `batch`, to write the raster layers of the map to their own PNG files, as before (see below).
 - `batch` warns when its tiles are not all the same size: only the tiles of the same size, side by side on one grid, are mosaicked together.
+- **Base map for mappers.** `--ocad-base-map`, with `--ocad`, exports rawer data for mappers to redraw the map from: the form lines whole on the new symbol 103.002 "Generated form line", the contours every meter without smoothing on the new hidden symbol 101.002 "Raw contour" of the built-in symbol set, and background maps of the OCAD file: a slope image (`slopes.png`, or `merged-map-slopes.png` for a batch), and the open land in yellow, the medium vegetation density in green and the low vegetation density in purple, transparent elsewhere (`high_vegetation.png`, `medium_vegetation.png` and `low_vegetation.png`). The cliffs, boulders, boulder fields and vegetation areas are left out, mappers redrawing them from these images. A symbol set given with `--ocad-template` needs 101.002 and 103.002 line symbols. The contours every meter make the OCAD file about twice as large. The web interface offers it with the OCAD export.
 
 ### Fixed
 
@@ -16,6 +17,7 @@
 - The tiles of a batch are processed in the same order on every run, so two runs give the same `merged-map.ocd`.
 - Downloads retry a response cut short, and a failed Overpass download no longer leaves an `.osm.part` file behind.
 - Updated dependencies, past 17 security advisories, among them some of the TLS library of the downloads.
+- `batch` creates its output directory when it doesn't exist, instead of failing with `could not read output directory`.
 - A tile of a batch that panics no longer stops the tiles after it on its thread, and the error names that tile rather than the first tile of the thread.
 
 ### Changed

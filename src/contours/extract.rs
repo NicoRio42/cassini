@@ -67,7 +67,7 @@ pub fn create_raw_contours(tile: &Tile, dem_with_buffer: &Grid<f32>) -> Result<V
 /// nearest number of cells: a remainder of less than half a block is dropped,
 /// and a last block partly outside the grid repeats its last row or column
 /// in place of the missing cells.
-fn downsample_average(grid: &Grid<f32>, factor: usize) -> Grid<f32> {
+pub(super) fn downsample_average(grid: &Grid<f32>, factor: usize) -> Grid<f32> {
     let downsampled_size = |size: usize| (size as f64 / factor as f64).round() as usize;
     let nodata = grid.nodata.unwrap_or(f32::NAN);
     let mut downsampled = Grid::new(

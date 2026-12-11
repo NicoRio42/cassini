@@ -2,6 +2,7 @@
 //! culled into contours and form lines, drawn on the map and exported to
 //! OCAD.
 
+pub(crate) mod base_map;
 pub(crate) mod extract;
 pub(crate) mod formlines;
 pub(crate) mod shapefile;
@@ -21,14 +22,25 @@ use image::RgbaImage;
 use log::info;
 use std::{fs::create_dir_all, time::Instant};
 
+/// The form lines among the map features of the contour layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormLineFeatures {
+    /// The parts of the form lines kept on the map.
+    KeptParts,
+    /// The form lines whole, whatever parts of them are kept, for the base
+    /// map of the OCAD export.
+    Whole,
+}
+
 /// Smooths `raw_contours`, culls their form lines, and returns the contour
-/// layer of the map with the contours and the kept parts of the form lines
-/// as map features. Writes the smoothed contours and the form lines to
+/// layer of the map with the contours and the `formlines` as map features.
+/// Writes the smoothed contours and the kept parts of the form lines to
 /// their shapefiles.
 pub fn generate_contours_with_pullautin_algorithme(
     tile: &Tile,
     raw_contours: Vec<ContourLine>,
     transform: &RenderTransform,
+    formlines: FormLineFeatures,
 ) -> Result<(RgbaImage, Vec<MapFeature>)> {
     let avg_alt = get_elevation_matrix_from_dem(tile)?;
 
@@ -39,7 +51,7 @@ pub fn generate_contours_with_pullautin_algorithme(
 
     let steepness = Steepness::new(&avg_alt);
     let contours = cull_formlines(tile, &avg_alt, &steepness, smoothed_contours);
-    let features = write_formlines(tile, &contours)?;
+    let features = write_formlines(tile, &contours, formlines)?;
     let image = draw_contours(&contours, transform);
 
     info!(
@@ -52,9 +64,13 @@ pub fn generate_contours_with_pullautin_algorithme(
 }
 
 /// Writes the kept parts of the form lines of `contours` to
-/// `formlines/formlines.shp`, and returns them with the other contours as
-/// map features, in the order of `contours`.
-fn write_formlines(tile: &Tile, contours: &[CulledContour]) -> Result<Vec<MapFeature>> {
+/// `formlines/formlines.shp`, and returns the `formlines` with the other
+/// contours as map features, in the order of `contours`.
+fn write_formlines(
+    tile: &Tile,
+    contours: &[CulledContour],
+    formlines: FormLineFeatures,
+) -> Result<Vec<MapFeature>> {
     let artifacts = tile.artifacts();
     let formlines_dir = artifacts.shapefile_dir(ShapefileArtifact::Formlines);
     create_dir_all(&formlines_dir).context(format!(
@@ -72,6 +88,9 @@ fn write_formlines(tile: &Tile, contours: &[CulledContour]) -> Result<Vec<MapFea
     let mut id: i32 = 0;
     for contour in contours {
         features.extend(contour.contour_feature());
+        if formlines == FormLineFeatures::Whole {
+            features.extend(contour.whole_formline_feature());
+        }
         for part in contour.formline_parts() {
             if part.len() >= 2 {
                 let record = ContourRecord {
@@ -88,7 +107,9 @@ fn write_formlines(tile: &Tile, contours: &[CulledContour]) -> Result<Vec<MapFea
                         "could not write formline to `{}`",
                         formlines_path.display()
                     ))?;
-                features.push(MapFeature::Line(LineSymbol::FormLine103, polyline));
+                if formlines == FormLineFeatures::KeptParts {
+                    features.push(MapFeature::Line(LineSymbol::FormLine103, polyline));
+                }
             }
             id += 1;
         }

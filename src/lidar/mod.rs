@@ -921,8 +921,24 @@ pub mod test_tiles {
     /// `write_tile`.
     pub fn write_tile_at(
         path: &Path,
-        (offset_x, offset_y): (f64, f64),
+        offset: (f64, f64),
         ground_z: f64,
+        points: &[(f64, f64, f64, u8)],
+    ) {
+        let points: Vec<(f64, f64, f64, u8)> = points
+            .iter()
+            .map(|&(x, y, z, classification)| (x, y, z + ground_z - 100.0, classification))
+            .collect();
+        write_tile_with_ground(path, offset, |_, _| ground_z, &points);
+    }
+
+    /// Writes the LAZ file of the tile at (`offset_x`, `offset_y`): ground
+    /// points every 25 cm over it, edges included, at `ground(x, y)` at
+    /// (`MIN_X` + x, `MIN_Y` + y), then `points`, at their own height.
+    pub fn write_tile_with_ground(
+        path: &Path,
+        (offset_x, offset_y): (f64, f64),
+        ground: impl Fn(f64, f64) -> f64,
         points: &[(f64, f64, f64, u8)],
     ) {
         let point = |x: f64, y: f64, z: f64, classification: u8| Point {
@@ -936,13 +952,15 @@ pub mod test_tiles {
             ..Default::default()
         };
         let steps = (SIDE * 4.0) as i32;
-        let ground = (0..=steps)
+        let ground_points = (0..=steps)
             .flat_map(|col| (0..=steps).map(move |row| (col as f64 / 4.0, row as f64 / 4.0)));
-        let points: Vec<Point> = ground
-            .map(|(x, y)| point(x, y, ground_z, 2))
-            .chain(points.iter().map(|&(x, y, z, classification)| {
-                point(x, y, z + ground_z - 100.0, classification)
-            }))
+        let points: Vec<Point> = ground_points
+            .map(|(x, y)| point(x, y, ground(offset_x + x, offset_y + y), 2))
+            .chain(
+                points
+                    .iter()
+                    .map(|&(x, y, z, classification)| point(x, y, z, classification)),
+            )
             .collect();
         write_points(path, 6, &points);
     }

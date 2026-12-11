@@ -38,6 +38,9 @@ const OBJECT_ENTRY_SIZE: usize = 40;
 const OBJECT_HEADER_SIZE: usize = 56;
 
 const SYMBOL_TYPE: usize = 8;
+/// The status of a symbol: protected (1), hidden (2), or both.
+const SYMBOL_STATUS: usize = 11;
+const SYMBOL_STATUS_HIDDEN: u8 = 2;
 const SYMBOL_NUM_COLORS: usize = 26;
 const SYMBOL_COLORS: usize = 28;
 
@@ -58,6 +61,7 @@ const AREA_SYMBOL_MIN_SIZE: usize = 832;
 const LINE_SYMBOL_MIN_SIZE: usize = 872;
 
 const GEOREFERENCING_STRING_TYPE: i32 = 1039;
+const BACKGROUND_MAP_STRING_TYPE: i32 = 8;
 /// OCAD grid "France" (7) and zone "Lambert-93" (9), combined as grid * 1000 + zone.
 const LAMBERT_93_GRID_AND_ZONE: &str = "7009";
 
@@ -130,6 +134,36 @@ impl Georeferencing {
         }
 
         Ok((ocd_x as i32, ocd_y as i32))
+    }
+}
+
+/// A georeferenced image that OCAD shows under the map, without rotation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackgroundMap {
+    /// The name of the image file, in the directory of the OCD file.
+    pub file_name: String,
+    /// The projected coordinates of the centre of the image.
+    pub center_x: f64,
+    pub center_y: f64,
+    /// The ground size of a pixel, in metres.
+    pub pixel_size: f64,
+}
+
+impl BackgroundMap {
+    /// The background map parameter string, as OpenOrienteering Mapper writes
+    /// it for OCD 12: the file name, then visible (`s1`), listed in the
+    /// background map favourites (`r1`), the paper millimetres per pixel
+    /// (`u`, `v`), the paper position of the image centre in millimetres
+    /// (`x`, `y`), the rotation (`a`, `b`) and the dimming (`d`).
+    fn parameter_string(&self, georeferencing: &Georeferencing) -> String {
+        let millimeters_per_meter = 1000.0 / georeferencing.scale;
+        let scale = self.pixel_size * millimeters_per_meter;
+        let x = (self.center_x - georeferencing.offset_x as f64) * millimeters_per_meter;
+        let y = (self.center_y - georeferencing.offset_y as f64) * millimeters_per_meter;
+        format!(
+            "{}\ts1\tr1\tu{scale}\tv{scale}\tx{x:.4}\ty{y:.4}\ta0\tb0\td0",
+            self.file_name
+        )
     }
 }
 
@@ -297,6 +331,13 @@ impl OcdTemplate {
             .map(|index| &self.symbols[*index])
     }
 
+    /// Hides the symbol `number` in the files written, if the template has it.
+    pub fn hide_symbol(&mut self, number: i32) {
+        if let Some(index) = self.symbol_indexes.get(&number) {
+            self.symbols[*index].data[SYMBOL_STATUS] |= SYMBOL_STATUS_HIDDEN;
+        }
+    }
+
     /// Whether `number` is an area symbol drawn with a border line.
     pub fn has_border(&self, number: i32) -> bool {
         self.symbol(number).is_some_and(|symbol| symbol.has_border)
@@ -356,39 +397,54 @@ impl OcdTemplate {
     /// Serializes the template's strings and symbols followed by `objects`.
     #[cfg(test)]
     pub fn write(&self, georeferencing: &Georeferencing, objects: &[OcdObject]) -> Result<Vec<u8>> {
+        self.write_with_backgrounds(georeferencing, &[], objects)
+    }
+
+    /// Serializes the template's strings, `backgrounds` and the template's
+    /// symbols followed by `objects`.
+    #[cfg(test)]
+    pub fn write_with_backgrounds(
+        &self,
+        georeferencing: &Georeferencing,
+        backgrounds: &[BackgroundMap],
+        objects: &[OcdObject],
+    ) -> Result<Vec<u8>> {
         let mut out = std::io::Cursor::new(vec![]);
         self.write_to(
             &mut out,
             Path::new("<memory>"),
             georeferencing,
+            backgrounds,
             objects.iter().map(Ok),
         )?;
         Ok(out.into_inner())
     }
 
-    /// Writes the template's strings and symbols followed by `objects` to a
-    /// new file at `path`.
+    /// Writes the template's strings, `backgrounds` and the template's
+    /// symbols followed by `objects` to a new file at `path`.
     pub fn write_file<O: Borrow<OcdObject>>(
         &self,
         path: &Path,
         georeferencing: &Georeferencing,
+        backgrounds: &[BackgroundMap],
         objects: impl IntoIterator<Item = Result<O>>,
     ) -> Result<()> {
         let file = File::create(path).context(format!("could not create `{}`", path.display()))?;
         let mut out = BufWriter::new(file);
-        self.write_to(&mut out, path, georeferencing, objects)?;
+        self.write_to(&mut out, path, georeferencing, backgrounds, objects)?;
         out.flush()
             .context(format!("could not write `{}`", path.display()))
     }
 
-    /// Streams the template's strings and symbols followed by `objects` to
-    /// `out`, so that only one object and one index block are held at a time.
-    /// `path` names `out` in errors.
+    /// Streams the template's strings, `backgrounds` and the template's
+    /// symbols followed by `objects` to `out`, so that only one object and one
+    /// index block are held at a time. `path` names `out` in errors.
     fn write_to<O: Borrow<OcdObject>>(
         &self,
         out: &mut (impl Write + Seek),
         path: &Path,
         georeferencing: &Georeferencing,
+        backgrounds: &[BackgroundMap],
         objects: impl IntoIterator<Item = Result<O>>,
     ) -> Result<()> {
         let mut prefix = self.header.clone();
@@ -400,27 +456,40 @@ impl OcdTemplate {
             put_u32(&mut prefix, field, 0);
         }
 
-        let string_index = append_index_blocks(&mut prefix, STRING_ENTRY_SIZE, self.strings.len());
+        let strings: Vec<(i32, Vec<u8>)> = self
+            .strings
+            .iter()
+            .map(|string| {
+                let data = if string.string_type == GEOREFERENCING_STRING_TYPE {
+                    encode_parameter_string(&update_georeferencing_string(
+                        &self.georeferencing_string,
+                        georeferencing,
+                    ))
+                } else {
+                    string.data.clone()
+                };
+                (string.string_type, data)
+            })
+            .chain(backgrounds.iter().map(|background| {
+                (
+                    BACKGROUND_MAP_STRING_TYPE,
+                    encode_parameter_string(&background.parameter_string(georeferencing)),
+                )
+            }))
+            .collect();
+
+        let string_index = append_index_blocks(&mut prefix, STRING_ENTRY_SIZE, strings.len());
         put_u32(
             &mut prefix,
             HEADER_FIRST_STRING_BLOCK,
             string_index.first_block,
         );
 
-        for (string, entry) in self.strings.iter().zip(string_index.entries) {
-            let data = if string.string_type == GEOREFERENCING_STRING_TYPE {
-                encode_parameter_string(&update_georeferencing_string(
-                    &self.georeferencing_string,
-                    georeferencing,
-                ))
-            } else {
-                string.data.clone()
-            };
-
-            let pos = append_block(&mut prefix, &data);
+        for ((string_type, data), entry) in strings.iter().zip(string_index.entries) {
+            let pos = append_block(&mut prefix, data);
             put_u32(&mut prefix, entry, pos);
             put_u32(&mut prefix, entry + 4, data.len() as u32);
-            put_i32(&mut prefix, entry + 8, string.string_type);
+            put_i32(&mut prefix, entry + 8, *string_type);
         }
 
         let symbol_index = append_index_blocks(&mut prefix, SYMBOL_ENTRY_SIZE, self.symbols.len());
@@ -788,6 +857,21 @@ pub(crate) mod tests {
         color: i16,
     }
 
+    /// The file names of the background maps of the OCD file `bytes`, in
+    /// the order of the file.
+    pub(crate) fn background_map_file_names(bytes: &[u8]) -> Vec<String> {
+        OcdTemplate::parse(bytes, Path::new("test.ocd"))
+            .unwrap()
+            .strings
+            .iter()
+            .filter(|string| string.string_type == BACKGROUND_MAP_STRING_TYPE)
+            .map(|string| {
+                let parameters = decode_parameter_string(&string.data);
+                parameters.split('\t').next().unwrap().to_owned()
+            })
+            .collect()
+    }
+
     pub(crate) fn read_objects(bytes: &[u8]) -> Vec<WrittenObject> {
         let reader = ByteReader {
             bytes,
@@ -849,10 +933,11 @@ pub(crate) mod tests {
         let template = OcdTemplate::load(None).unwrap();
 
         assert_eq!(template.scale, 10_000.0);
-        assert_eq!(template.symbols.len(), 170);
+        assert_eq!(template.symbols.len(), 172);
         template
             .check_symbols(&[
                 (101000, ObjectKind::Line),
+                (103002, ObjectKind::Line),
                 (205000, ObjectKind::Point),
                 (403000, ObjectKind::Area),
             ])
@@ -1024,6 +1109,47 @@ pub(crate) mod tests {
         assert_eq!(objects[2].object, boulder);
         // Point objects are indexed with room for their symbol
         assert_eq!(objects[2].bounds, [400, -800, 600, -600]);
+    }
+
+    #[test]
+    fn writes_hidden_symbols() {
+        let mut template = OcdTemplate::load(None).unwrap();
+        template.hide_symbol(101002);
+        template.hide_symbol(999999);
+
+        let bytes = template.write(&template.georeferencing(0, 0), &[]).unwrap();
+        let written = OcdTemplate::parse(&bytes, Path::new("test.ocd")).unwrap();
+
+        let status = |number| written.symbol(number).unwrap().data[SYMBOL_STATUS];
+        assert_eq!(status(101002), SYMBOL_STATUS_HIDDEN);
+        assert_eq!(status(101000), 0);
+    }
+
+    #[test]
+    fn writes_background_maps_after_the_template_strings() {
+        let template = OcdTemplate::load(None).unwrap();
+        let georeferencing = template.georeferencing(907_500, 6_454_500);
+        let background = BackgroundMap {
+            file_name: "slopes.png".to_owned(),
+            center_x: 907_250.0,
+            center_y: 6_455_000.25,
+            pixel_size: 0.5,
+        };
+
+        let bytes = template
+            .write_with_backgrounds(&georeferencing, &[background], &[])
+            .unwrap();
+        let written = OcdTemplate::parse(&bytes, Path::new("test.ocd")).unwrap();
+
+        assert_eq!(written.strings.len(), template.strings.len() + 1);
+        let string = written.strings.last().unwrap();
+        assert_eq!(string.string_type, BACKGROUND_MAP_STRING_TYPE);
+        // At 1:10 000, a 0.5 m pixel is 0.05 mm, and the centre is 25 mm west
+        // and 50.025 mm north of the origin.
+        assert_eq!(
+            decode_parameter_string(&string.data),
+            "slopes.png\ts1\tr1\tu0.05\tv0.05\tx-25.0000\ty50.0250\ta0\tb0\td0"
+        );
     }
 
     #[test]

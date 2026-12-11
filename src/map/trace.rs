@@ -206,6 +206,10 @@ fn rectangle(extent: &Extent) -> Vec<[f64; 2]> {
     ]
 }
 
+/// The vertices closer to one of the [`PinnedLines`] than this, in metres,
+/// are on it: the boolean operations snap the coordinates to an integer grid.
+pub const PINNED_LINE_TOLERANCE: f64 = 1e-3;
+
 /// Axis-aligned lines, as their axis (0 for x = the coordinate, 1 for
 /// y = the coordinate) and coordinate.
 pub struct PinnedLines(Vec<(usize, f64)>);
@@ -237,11 +241,9 @@ impl PinnedLines {
     }
 
     pub fn contains(&self, point: [f64; 2]) -> bool {
-        // The boolean operations snap the coordinates to an integer grid
-        const TOLERANCE: f64 = 1e-3;
         self.0
             .iter()
-            .any(|(axis, line)| (point[*axis] - line).abs() < TOLERANCE)
+            .any(|(axis, line)| (point[*axis] - line).abs() < PINNED_LINE_TOLERANCE)
     }
 
     /// Adds a vertex to `ring`, without closing point, wherever a segment

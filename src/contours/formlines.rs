@@ -253,7 +253,22 @@ impl CulledContour {
     /// The contour as a map feature, if it is not a form line, whose parts
     /// are the features.
     pub fn contour_feature(&self) -> Option<MapFeature> {
-        if self.formline.is_some() || self.x.len() < 2 {
+        if self.formline.is_some() {
+            return None;
+        }
+        self.line_feature(self.symbol)
+    }
+
+    /// The form line as a map feature of the base map, whole, whatever parts
+    /// of it are kept, on [`LineSymbol::GeneratedFormLine103_2`]. `None` for a
+    /// contour.
+    pub fn whole_formline_feature(&self) -> Option<MapFeature> {
+        self.formline.as_ref()?;
+        self.line_feature(LineSymbol::GeneratedFormLine103_2)
+    }
+
+    fn line_feature(&self, symbol: LineSymbol) -> Option<MapFeature> {
+        if self.x.len() < 2 {
             return None;
         }
         let points = self
@@ -262,7 +277,7 @@ impl CulledContour {
             .zip(&self.y)
             .map(|(x, y)| Point::new(*x, *y))
             .collect();
-        Some(MapFeature::Line(self.symbol, Polyline::new(points)))
+        Some(MapFeature::Line(symbol, Polyline::new(points)))
     }
 }
 
@@ -792,7 +807,13 @@ fn get_point_elevation_from_dem_bilinear_interpolation(
 #[cfg(test)]
 mod tests {
     use super::{cull_formlines, draw_contours, find_interior_point, point_in_polygon, Steepness};
-    use crate::{config::Config, constants::BUFFER, geo::transform::RenderTransform, tile::Tile};
+    use crate::{
+        config::Config,
+        constants::BUFFER,
+        geo::transform::RenderTransform,
+        map::features::{LineSymbol, MapFeature},
+        tile::Tile,
+    };
 
     /// A 100 m tile.
     fn tile() -> Tile {
@@ -951,6 +972,32 @@ mod tests {
         // A contour is never culled.
         let (contour_parts, is_contour) = parts(0.1, 5.0);
         assert!(contour_parts.is_empty() && is_contour);
+    }
+
+    #[test]
+    fn gives_the_form_lines_whole_whatever_parts_are_kept() {
+        let (x, y) = line_across(-150, 250);
+        let whole_vertices = |elevation: f64| {
+            // A 10% slope, where no part of a form line is kept.
+            let avg_alt = elevation_matrix(0.1);
+            let contours = cull_formlines(
+                &tile(),
+                &avg_alt,
+                &Steepness::new(&avg_alt),
+                vec![(x.clone(), y.clone(), elevation)],
+            );
+            assert!(contours[0].formline_parts().is_empty());
+            match contours[0].whole_formline_feature() {
+                Some(MapFeature::Line(LineSymbol::GeneratedFormLine103_2, line)) => {
+                    Some(line.parts()[0].len())
+                }
+                Some(feature) => panic!("unexpected feature {feature:?}"),
+                None => None,
+            }
+        };
+
+        assert_eq!(whole_vertices(2.5), Some(x.len()));
+        assert_eq!(whole_vertices(5.0), None);
     }
 
     #[test]

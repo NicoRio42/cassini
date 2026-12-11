@@ -128,13 +128,7 @@ fn classify_osm_shapes(
     let mut features: Vec<MapFeature> = vec![];
     // Shapefiles may cover much more than the tile, for instance when given
     // with `--shapefiles`
-    let extent = Extent {
-        min_x: tile.min_x as f64,
-        min_y: tile.min_y as f64,
-        max_x: tile.max_x as f64,
-        max_y: tile.max_y as f64,
-    }
-    .expanded(BUFFER as f64);
+    let extent = Extent::of_tile(tile).expanded(BUFFER as f64);
 
     let mut islands: Vec<Vec<(f32, f32)>> = vec![];
 

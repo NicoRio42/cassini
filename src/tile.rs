@@ -145,6 +145,26 @@ artifacts! {
     Dem2mWithBuffer => "dem_2m_with_buffer.tif", dir: Render, stage: Render;
     /// The slopes of the filled DEM of the buffered tile, in degrees.
     Slopes => "slopes.tif", dir: Render, stage: Render;
+    /// The slope image of the tile, a background map of the base map exported
+    /// to OCAD.
+    SlopesPng => "slopes.png", dir: Render, stage: Render;
+    /// The world file of the slope image of the tile.
+    SlopesPgw => "slopes.pgw", dir: Render, stage: Render;
+    /// The high vegetation image of the tile, a background map of the base
+    /// map exported to OCAD.
+    HighVegetationPng => "high_vegetation.png", dir: Render, stage: Render;
+    /// The world file of the high vegetation image of the tile.
+    HighVegetationPgw => "high_vegetation.pgw", dir: Render, stage: Render;
+    /// The medium vegetation image of the tile, a background map of the base
+    /// map exported to OCAD.
+    MediumVegetationPng => "medium_vegetation.png", dir: Render, stage: Render;
+    /// The world file of the medium vegetation image of the tile.
+    MediumVegetationPgw => "medium_vegetation.pgw", dir: Render, stage: Render;
+    /// The low vegetation image of the tile, a background map of the base map
+    /// exported to OCAD.
+    LowVegetationPng => "low_vegetation.png", dir: Render, stage: Render;
+    /// The world file of the low vegetation image of the tile.
+    LowVegetationPgw => "low_vegetation.pgw", dir: Render, stage: Render;
     /// The low vegetation density of the buffered tile.
     LowVegetationWithBuffer => "low_vegetation_with_buffer.tif", dir: Render, stage: Render;
     /// The medium vegetation density of the buffered tile.
@@ -222,6 +242,57 @@ impl ShapefileArtifact {
             Self::RawContours => "contours-raw",
             Self::Contours => "contours",
             Self::Formlines => "formlines",
+        }
+    }
+}
+
+/// An image of the base map exported to OCAD, one of the background maps of
+/// the OCD file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BaseMapImage {
+    Slopes,
+    HighVegetation,
+    MediumVegetation,
+    LowVegetation,
+}
+
+impl BaseMapImage {
+    /// From the bottom one up, in the order OCAD draws them.
+    pub const ALL: [Self; 4] = [
+        Self::Slopes,
+        Self::HighVegetation,
+        Self::MediumVegetation,
+        Self::LowVegetation,
+    ];
+
+    /// The image of the tile.
+    pub const fn png(self) -> Artifact {
+        match self {
+            Self::Slopes => Artifact::SlopesPng,
+            Self::HighVegetation => Artifact::HighVegetationPng,
+            Self::MediumVegetation => Artifact::MediumVegetationPng,
+            Self::LowVegetation => Artifact::LowVegetationPng,
+        }
+    }
+
+    /// The world file of the image of the tile.
+    pub const fn pgw(self) -> Artifact {
+        match self {
+            Self::Slopes => Artifact::SlopesPgw,
+            Self::HighVegetation => Artifact::HighVegetationPgw,
+            Self::MediumVegetation => Artifact::MediumVegetationPgw,
+            Self::LowVegetation => Artifact::LowVegetationPgw,
+        }
+    }
+
+    /// The end of the names of the merged images of a batch, such as
+    /// `merged-map-slopes.png`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Slopes => "slopes",
+            Self::HighVegetation => "high-vegetation",
+            Self::MediumVegetation => "medium-vegetation",
+            Self::LowVegetation => "low-vegetation",
         }
     }
 }
@@ -324,6 +395,14 @@ impl<'a> TileArtifacts<'a> {
 
     pub fn slopes(&self) -> PathBuf {
         self.path(Artifact::Slopes)
+    }
+
+    pub fn base_map_png(&self, image: BaseMapImage) -> PathBuf {
+        self.path(image.png())
+    }
+
+    pub fn base_map_pgw(&self, image: BaseMapImage) -> PathBuf {
+        self.path(image.pgw())
     }
 
     pub fn vegetation_png(&self) -> PathBuf {
