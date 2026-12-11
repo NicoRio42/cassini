@@ -14,7 +14,7 @@ use crate::{
     ocad::export::{get_background_map, write_ocd_file},
     pipeline::options::{RenderOptions, VegetationLayers},
     pipeline::render::{render_step_files, render_tile_map},
-    tile::{get_extent_from_lidar_dir_path, Tile, TileArtifacts},
+    tile::{get_extent_from_lidar_dir_path, BaseMapImage, Tile, TileArtifacts},
 };
 use std::{fs::create_dir_all, path::PathBuf};
 
@@ -151,8 +151,8 @@ pub fn process_single_tile_render_step(request: &RenderRequest) -> Result<()> {
 }
 
 /// Renders a single tile from its `dem_with_buffer.tif`, and exports it to
-/// `full-map.ocd` when requested, with its slope image as background map for
-/// the base map.
+/// `full-map.ocd` when requested, with its slope and vegetation images as
+/// background maps for the base map.
 fn render_and_export_tile(
     tile: &Tile,
     neighbor_tiles: &[PathBuf],
@@ -170,7 +170,14 @@ fn render_and_export_tile(
                     max_x: tile.max_x as f64,
                     max_y: tile.max_y as f64,
                 };
-                vec![get_background_map(&tile.artifacts().slopes_png(), &extent)?]
+                // OCAD draws the first one on top.
+                BaseMapImage::ALL
+                    .iter()
+                    .rev()
+                    .map(|image| {
+                        get_background_map(&tile.artifacts().base_map_png(*image), &extent)
+                    })
+                    .collect::<Result<Vec<_>>>()?
             } else {
                 vec![]
             };

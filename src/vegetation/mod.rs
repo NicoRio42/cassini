@@ -2,6 +2,7 @@
 //! areas, drawn on the map and vectorized for OCAD.
 
 pub(crate) mod areas;
+pub(crate) mod base_map;
 
 use crate::{
     config::Config,
@@ -24,6 +25,10 @@ use std::{f32::consts::E, path::PathBuf, time::Instant};
 /// Blur radii, in 1 m cells, of the medium and low vegetation densities.
 pub(crate) const MEDIUM_DENSITY_BLUR_RADIUS: usize = 2;
 pub(crate) const LOW_DENSITY_BLUR_RADIUS: usize = 4;
+
+/// The radius, in 1 m cells, of the clearing of open land around high
+/// vegetation.
+pub(crate) const HIGH_VEGETATION_CLEARING_RADIUS: usize = 2;
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UndergrowthMode {
@@ -250,7 +255,9 @@ pub fn render_vegetation(
 
     let pixels_per_metre = transform.grid().pixels_per_metre();
     // The radius of the clearing of open land around high vegetation.
-    let high_radius = (2.0 * VEGETATION_BLOCK_SIZE * pixels_per_metre).ceil() as i32;
+    let high_radius =
+        (HIGH_VEGETATION_CLEARING_RADIUS as f64 * VEGETATION_BLOCK_SIZE * pixels_per_metre).ceil()
+            as i32;
 
     let (image_width, image_height) = (transform.width(), transform.height());
     let mut base_vegetation_img = RgbaImage::from_pixel(image_width, image_height, YELLOW);

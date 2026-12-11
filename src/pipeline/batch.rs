@@ -16,16 +16,16 @@ use crate::{
         write_merged_ocd_file, MERGED_OCD_FILE_NAME,
     },
     ocad::ocd::{Georeferencing, OcdTemplate},
-    pipeline::merge::{merge_maps, merge_slope_images, MERGED_MAP_PREFIX},
+    pipeline::merge::{merge_base_map_images, merge_maps, MERGED_MAP_PREFIX},
     pipeline::options::RenderOptions,
     pipeline::render::{remove_render_step_files, render_tile_map},
     raster::grid::GridExtent,
-    tile::{Artifact, Stage, Tile, TileId, TileWithNeighbors},
+    tile::{Artifact, BaseMapImage, Stage, Tile, TileId, TileWithNeighbors},
 };
 use log::{info, warn};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    fs::read_dir,
+    fs::{create_dir_all, read_dir},
     num::NonZeroUsize,
     panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
@@ -58,7 +58,7 @@ struct MergedOcadExport {
     template: Arc<OcdTemplate>,
     /// The tiles are exported in the coordinates of the merged file.
     georeferencing: Georeferencing,
-    /// The merged slope images are its background maps.
+    /// The merged slope and vegetation images are its background maps.
     base_map: bool,
 }
 
@@ -80,6 +80,10 @@ pub fn batch(request: BatchRequest) -> Result<()> {
             message: format!("no LAZ files were found in `{}`", input_dir.display()),
         });
     }
+    create_dir_all(output_dir).context(format!(
+        "could not create output directory `{}`",
+        output_dir.display()
+    ))?;
     if lidar_stage == LidarStage::Reuse {
         let ignored = geotiff_paths(input_dir)?.len();
         if ignored > 0 {
@@ -152,10 +156,16 @@ pub fn batch(request: BatchRequest) -> Result<()> {
 
     if let Some(export) = &ocad_export {
         let backgrounds = if export.base_map {
-            merge_slope_images(output_dir, &tiles, get_batch_extent(&tiles))?
-                .iter()
-                .map(|(path, extent)| get_background_map(path, extent))
-                .collect::<Result<Vec<_>>>()?
+            // OCAD draws the first one on top.
+            let mut backgrounds = vec![];
+            for image in BaseMapImage::ALL.into_iter().rev() {
+                for (path, extent) in
+                    merge_base_map_images(output_dir, &tiles, get_batch_extent(&tiles), image)?
+                {
+                    backgrounds.push(get_background_map(&path, &extent)?);
+                }
+            }
+            backgrounds
         } else {
             vec![]
         };
@@ -965,10 +975,10 @@ mod tests {
         );
     }
 
-    /// Runs a batch without vectors on the tiles of `dir/in`, to `dir/out`.
+    /// Runs a batch without vectors on the tiles of `dir/in`, to `dir/out`,
+    /// which it creates.
     fn render_batch(dir: &Path, config: Config) -> PathBuf {
         let output = dir.join("out");
-        std::fs::create_dir(&output).unwrap();
         batch(BatchRequest {
             input_dir: dir.join("in"),
             output_dir: output.clone(),

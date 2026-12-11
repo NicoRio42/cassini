@@ -5,7 +5,7 @@ use crate::{
     error::{Result, ResultContext},
     geo::world_file::WorldFile,
     raster::grid::{Compression, Grid},
-    tile::Tile,
+    tile::{BaseMapImage, Tile},
 };
 use image::{GrayImage, Luma};
 use log::info;
@@ -43,7 +43,7 @@ pub fn create_slopes(tile: &Tile, dem_with_buffer: &Grid<f32>) -> Result<()> {
 /// 45°, and white where the slope is unknown.
 pub fn write_slope_image(tile: &Tile, slopes: &Grid<f32>) -> Result<()> {
     let image = slope_image(tile, slopes);
-    let png_path = tile.artifacts().slopes_png();
+    let png_path = tile.artifacts().base_map_png(BaseMapImage::Slopes);
     image
         .save(&png_path)
         .context(format!("could not save `{}`", png_path.display()))?;
@@ -53,7 +53,7 @@ pub fn write_slope_image(tile: &Tile, slopes: &Grid<f32>) -> Result<()> {
         center_x: tile.min_x as f64 + slopes.resolution / 2.0,
         center_y: tile.max_y as f64 - slopes.resolution / 2.0,
     };
-    let pgw_path = tile.artifacts().slopes_pgw();
+    let pgw_path = tile.artifacts().base_map_pgw(BaseMapImage::Slopes);
     world_file
         .write(&pgw_path)
         .context(format!("could not create `{}`", pgw_path.display()))

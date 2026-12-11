@@ -21,7 +21,7 @@ use crate::{
     cliffs::raster::render_cliffs,
     lidar::dem_with_buffer::read_dem_with_buffer,
     tile::Tile,
-    vegetation::{render_vegetation, VegetationRasters},
+    vegetation::{base_map::write_vegetation_images, render_vegetation, VegetationRasters},
 };
 use image::RgbaImage;
 use log::info;
@@ -32,8 +32,10 @@ use std::time::Instant;
 /// (`dem_with_buffer.tif`, see [`crate::tile::Artifact::DemWithBuffer`]),
 /// vegetation density rasters and vector data. Returns the map features to
 /// export when the OCAD export is requested. For the base map of the OCAD
-/// export, also writes the slope image of the tile, and returns the form
-/// lines whole and the contours every metre.
+/// export, also writes the slope and vegetation images of the tile, and
+/// returns the form lines whole and the contours every metre, but neither
+/// the cliffs, boulders and boulder fields nor the vegetation areas, which
+/// mappers redraw from them.
 pub fn render_tile_map(
     tile: &Tile,
     neighbor_tiles: &[PathBuf],
@@ -58,7 +60,12 @@ pub fn render_tile_map(
     // The layers of the map are drawn once the features of the OCAD export
     // are vectorized, which needs more memory than anything else.
     let vegetation_rasters = VegetationRasters::read(tile, neighbor_tiles)?;
-    let vegetation_features = match &options.ocad {
+    // The OCAD export without the base map.
+    let map_ocad = options.ocad.as_ref().filter(|ocad| !ocad.base_map);
+    if base_map.is_some() {
+        write_vegetation_images(tile, &vegetation_rasters, config)?;
+    }
+    let vegetation_features = match map_ocad {
         Some(ocad) => get_vegetation_features(
             tile,
             &vegetation_rasters,
@@ -80,7 +87,7 @@ pub fn render_tile_map(
     if base_map.is_some() {
         write_slope_image(tile, &slopes)?;
     }
-    let cliff_features = match &options.ocad {
+    let cliff_features = match map_ocad {
         Some(ocad) => get_cliff_features(
             tile,
             &slopes,

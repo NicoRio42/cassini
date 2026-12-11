@@ -256,17 +256,18 @@ impl CulledContour {
         if self.formline.is_some() {
             return None;
         }
-        self.line_feature()
+        self.line_feature(self.symbol)
     }
 
-    /// The form line as a map feature, whole, whatever parts of it are kept.
-    /// `None` for a contour.
+    /// The form line as a map feature of the base map, whole, whatever parts
+    /// of it are kept, on [`LineSymbol::GeneratedFormLine103_2`]. `None` for a
+    /// contour.
     pub fn whole_formline_feature(&self) -> Option<MapFeature> {
         self.formline.as_ref()?;
-        self.line_feature()
+        self.line_feature(LineSymbol::GeneratedFormLine103_2)
     }
 
-    fn line_feature(&self) -> Option<MapFeature> {
+    fn line_feature(&self, symbol: LineSymbol) -> Option<MapFeature> {
         if self.x.len() < 2 {
             return None;
         }
@@ -276,7 +277,7 @@ impl CulledContour {
             .zip(&self.y)
             .map(|(x, y)| Point::new(*x, *y))
             .collect();
-        Some(MapFeature::Line(self.symbol, Polyline::new(points)))
+        Some(MapFeature::Line(symbol, Polyline::new(points)))
     }
 }
 
@@ -987,7 +988,7 @@ mod tests {
             );
             assert!(contours[0].formline_parts().is_empty());
             match contours[0].whole_formline_feature() {
-                Some(MapFeature::Line(LineSymbol::FormLine103, line)) => {
+                Some(MapFeature::Line(LineSymbol::GeneratedFormLine103_2, line)) => {
                     Some(line.parts()[0].len())
                 }
                 Some(feature) => panic!("unexpected feature {feature:?}"),

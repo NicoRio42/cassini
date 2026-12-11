@@ -918,10 +918,11 @@ pub(crate) mod tests {
         let template = OcdTemplate::load(None).unwrap();
 
         assert_eq!(template.scale, 10_000.0);
-        assert_eq!(template.symbols.len(), 171);
+        assert_eq!(template.symbols.len(), 172);
         template
             .check_symbols(&[
                 (101000, ObjectKind::Line),
+                (103002, ObjectKind::Line),
                 (205000, ObjectKind::Point),
                 (403000, ObjectKind::Area),
             ])

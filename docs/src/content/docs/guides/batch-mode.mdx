@@ -61,11 +61,17 @@ cassini batch --ocad
 
 A mapper redrawing the map in OCAD needs rawer data than the finished map. Add `--ocad-base-map` to get it in the OCAD file:
 
-- the form lines whole, instead of only where the terrain is gentle,
+- the form lines whole, instead of only where the terrain is gentle, on the symbol 103.2 "Generated form line",
 - the contours every meter, extracted from a 1 m DEM without smoothing, on the purple symbol 101.002 "Raw contour". The symbol is hidden: show it in OCAD's symbol box when you need it,
-- the slope image, `merged-map-slopes.png` next to `merged-map.ocd`, white on flat ground and black from 45°, as a background map you can show or hide in OCAD.
+- four background maps next to `merged-map.ocd`, which you can show or hide in OCAD, from the bottom one up:
+  - the slope image, `merged-map-slopes.png`, white on flat ground and black from 45°,
+  - the open land, `merged-map-high-vegetation.png`, yellow where the map draws it, transparent elsewhere, and half-transparent grey where the LiDAR has no data,
+  - the medium vegetation density, `merged-map-medium-vegetation.png`, a green ever more opaque up to the darkest green of the map,
+  - the low vegetation density, `merged-map-low-vegetation.png`, a purple ever more opaque up to three times the density of the undergrowth on the map.
 
-With your own symbol set (`--ocad-template`), it needs a 101.002 line symbol.
+The cliffs (202), boulders (205), boulder fields (206) and vegetation areas are left out: you redraw them from the background maps.
+
+With your own symbol set (`--ocad-template`), it needs 101.002 and 103.002 line symbols.
 
 ```sh frame="none"
 cassini batch --ocad --ocad-base-map

@@ -29,6 +29,10 @@ pub const MERGED_OCD_FILE_NAME: &str = "merged-map.ocd";
 /// ISOM symbol.
 const RAW_CONTOUR_SYMBOL: i32 = 101002;
 
+/// The symbol of the whole form lines of the base map, which is not an ISOM
+/// symbol.
+const GENERATED_FORM_LINE_SYMBOL: i32 = 103002;
+
 fn get_point_symbol_number(symbol: PointSymbol) -> i32 {
     match symbol {
         PointSymbol::LargeBoulder205 => 205000,
@@ -44,6 +48,7 @@ fn get_line_symbol_numbers(symbol: LineSymbol) -> &'static [i32] {
         LineSymbol::IndexContour102 => &[102000],
         LineSymbol::FormLine103 => &[103000],
         LineSymbol::RawContour101_2 => &[RAW_CONTOUR_SYMBOL],
+        LineSymbol::GeneratedFormLine103_2 => &[GENERATED_FORM_LINE_SYMBOL],
         LineSymbol::UncrossableBodyOfWaterBankLine301_4 => &[301004],
         LineSymbol::CrossableWatercourse304 => &[304000],
         LineSymbol::MinorSeasonalWaterChannel306 => &[306000],
@@ -102,7 +107,13 @@ fn get_exported_symbols(base_map: bool) -> Vec<(i32, ObjectKind)> {
         .chain(
             LineSymbol::ALL
                 .iter()
-                .filter(|symbol| base_map || **symbol != LineSymbol::RawContour101_2)
+                .filter(|symbol| {
+                    base_map
+                        || !matches!(
+                            symbol,
+                            LineSymbol::RawContour101_2 | LineSymbol::GeneratedFormLine103_2
+                        )
+                })
                 .flat_map(|symbol| {
                     get_line_symbol_numbers(*symbol)
                         .iter()

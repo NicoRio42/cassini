@@ -24,7 +24,7 @@ const OPTION_FIELDS = [
   { key: "ocad", label: "Export an OCAD 12 file (merged-map.ocd)", type: "checkbox" },
   { key: "ocad_template", label: "OCAD template", type: "text", ocad: true, help: "Path to an OCAD 12 file whose symbols to use, empty for ISOM 2017-2" },
   { key: "ocad_simplify", label: "OCAD simplification tolerance (m)", type: "number", min: 0, step: 0.1, ocad: true },
-  { key: "ocad_base_map", label: "Export a base map for mappers", type: "checkbox", ocad: true, help: "Whole form lines, hidden 1 m contours (101.002) and a slope background map" },
+  { key: "ocad_base_map", label: "Export a base map for mappers", type: "checkbox", ocad: true, help: "Whole form lines (103.002), hidden 1 m contours (101.002), no cliffs, boulders nor vegetation areas, and slope and vegetation background maps" },
 ];
 
 const MODE_HINTS = {

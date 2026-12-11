@@ -1,6 +1,6 @@
 //! The merged map of a batch.
 
-use image::{imageops, GrayImage, Luma};
+use image::{imageops, DynamicImage, ImageBuffer, Luma, Pixel, PixelWithColorType, Rgba};
 use log::{info, warn};
 use std::{
     path::{Path, PathBuf},
@@ -15,7 +15,7 @@ use crate::{
         world_file::WorldFile,
     },
     map::{canvas::Canvas, features::Extent},
-    tile::{Tile, TileWithNeighbors},
+    tile::{BaseMapImage, Tile, TileWithNeighbors},
 };
 
 pub const MAX_MERGED_PIXEL_WIDTH_AND_HEIGHT: i64 = 15_000;
@@ -23,11 +23,6 @@ pub const MAX_MERGED_PIXEL_WIDTH_AND_HEIGHT: i64 = 15_000;
 /// The start of the names of the merged maps and of their world files, in
 /// the output directory of the batch.
 pub const MERGED_MAP_PREFIX: &str = "merged-map";
-
-/// The start of the names of the merged slope images of the base map and of
-/// their world files. It starts with [`MERGED_MAP_PREFIX`], so that a batch
-/// removes those of the previous one with the merged maps.
-const MERGED_SLOPES_PREFIX: &str = "merged-map-slopes";
 
 pub fn merge_maps(
     output_dir: &Path,
@@ -168,24 +163,61 @@ pub fn merge_maps(
     Ok(())
 }
 
-/// Merges the slope images of `tiles` (`slopes.png`) into images of at most
+/// Merges the `image` of the base map of `tiles` into images of at most
 /// [`MAX_MERGED_PIXEL_WIDTH_AND_HEIGHT`] pixels a side in `output_dir`,
-/// `merged-map-slopes.png`, or `merged-map-slopes-<n>.png` when there are
+/// `merged-map-<name>.png`, or `merged-map-<name>-<n>.png` when there are
 /// several, with their world files, over `extent` (min x, min y, max x,
-/// max y). White where no tile is. Returns their paths and extents.
-pub fn merge_slope_images(
+/// max y). White where no tile is for the slopes, transparent for the
+/// vegetation. Returns their paths and extents.
+pub fn merge_base_map_images(
+    output_dir: &Path,
+    tiles: &[TileWithNeighbors],
+    extent: (i64, i64, i64, i64),
+    image: BaseMapImage,
+) -> Result<Vec<(PathBuf, Extent)>> {
+    match image {
+        BaseMapImage::Slopes => merge_images(
+            output_dir,
+            tiles,
+            extent,
+            image,
+            Luma([255]),
+            DynamicImage::into_luma8,
+        ),
+        BaseMapImage::HighVegetation
+        | BaseMapImage::MediumVegetation
+        | BaseMapImage::LowVegetation => merge_images(
+            output_dir,
+            tiles,
+            extent,
+            image,
+            Rgba([0, 0, 0, 0]),
+            DynamicImage::into_rgba8,
+        ),
+    }
+}
+
+/// [`merge_base_map_images`], of pixels `P`, `empty` where no tile is, the
+/// images of the tiles being converted by `convert`.
+fn merge_images<P>(
     output_dir: &Path,
     tiles: &[TileWithNeighbors],
     (min_x, min_y, max_x, max_y): (i64, i64, i64, i64),
-) -> Result<Vec<(PathBuf, Extent)>> {
+    image: BaseMapImage,
+    empty: P,
+    convert: fn(DynamicImage) -> ImageBuffer<P, Vec<u8>>,
+) -> Result<Vec<(PathBuf, Extent)>>
+where
+    P: Pixel<Subpixel = u8> + PixelWithColorType,
+{
     let Some(first_tile) = tiles.first().map(|twn| &twn.tile) else {
         return Ok(vec![]);
     };
 
-    info!("Merging slope images");
+    info!("Merging the {} images of the base map", image.name());
     let start = Instant::now();
 
-    let first_path = first_tile.artifacts().slopes_png();
+    let first_path = first_tile.artifacts().base_map_png(image);
     let (first_width, _) = image::image_dimensions(&first_path).context(format!(
         "could not read the size of `{}`",
         first_path.display()
@@ -207,7 +239,7 @@ pub fn merge_slope_images(
             let (left, top) = (col * max_size, row * max_size);
             let width = max_size.min(total_width - left);
             let height = max_size.min(total_height - top);
-            let mut chunk = GrayImage::from_pixel(width, height, Luma([255]));
+            let mut chunk = ImageBuffer::from_pixel(width, height, empty);
 
             for twn in tiles {
                 let tile = &twn.tile;
@@ -224,19 +256,23 @@ pub fn merge_slope_images(
                 {
                     continue;
                 }
-                let image = read_slope_image(tile, (tile_width, tile_height))?;
+                let tile_image = read_tile_image(tile, image, (tile_width, tile_height), convert)?;
                 imageops::replace(
                     &mut chunk,
-                    &image,
+                    &tile_image,
                     i64::from(tile_left) - i64::from(left),
                     i64::from(tile_top) - i64::from(top),
                 );
             }
 
             let name = if is_single_chunk {
-                MERGED_SLOPES_PREFIX.to_owned()
+                format!("{MERGED_MAP_PREFIX}-{}", image.name())
             } else {
-                format!("{MERGED_SLOPES_PREFIX}-{}", row * cols + col + 1)
+                format!(
+                    "{MERGED_MAP_PREFIX}-{}-{}",
+                    image.name(),
+                    row * cols + col + 1
+                )
             };
             let png_path = output_dir.join(format!("{name}.png"));
             chunk
@@ -263,39 +299,49 @@ pub fn merge_slope_images(
         }
     }
 
-    info!("Slope images merged in {:.1?}", start.elapsed());
+    info!(
+        "The {} images of the base map merged in {:.1?}",
+        image.name(),
+        start.elapsed()
+    );
     Ok(merged)
 }
 
-/// The slope image of `tile`, which must be `size` pixels.
-fn read_slope_image(tile: &Tile, size: (u32, u32)) -> Result<GrayImage> {
-    let path = tile.artifacts().slopes_png();
-    let image = image::open(&path)
-        .context(format!("could not read `{}`", path.display()))?
-        .into_luma8();
-    if image.dimensions() != size {
+/// The `image` of the base map of `tile`, converted by `convert`, which must
+/// be `size` pixels.
+fn read_tile_image<P: Pixel<Subpixel = u8>>(
+    tile: &Tile,
+    image: BaseMapImage,
+    size: (u32, u32),
+    convert: fn(DynamicImage) -> ImageBuffer<P, Vec<u8>>,
+) -> Result<ImageBuffer<P, Vec<u8>>> {
+    let path = tile.artifacts().base_map_png(image);
+    let tile_image =
+        convert(image::open(&path).context(format!("could not read `{}`", path.display()))?);
+    if tile_image.dimensions() != size {
         return Err(CassiniError::InvalidArtifact {
             path,
             message: format!(
-                "the slope image is {}x{} pixels, but {}x{} are expected",
-                image.width(),
-                image.height(),
+                "the {} image is {}x{} pixels, but {}x{} are expected",
+                image.name(),
+                tile_image.width(),
+                tile_image.height(),
                 size.0,
                 size.1
             ),
         });
     }
-    Ok(image)
+    Ok(tile_image)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{merge_maps, merge_slope_images};
+    use super::{merge_base_map_images, merge_maps};
     use crate::{
         config::Config,
         error::CassiniError,
         geo::transform::{PixelGrid, RenderTransform},
-        tile::{Tile, TileWithNeighbors},
+        tile::{BaseMapImage, Tile, TileWithNeighbors},
     };
     use image::{GrayImage, Luma, Rgba, RgbaImage};
     use std::path::PathBuf;
@@ -329,7 +375,13 @@ mod tests {
             })
             .collect();
 
-        let merged = merge_slope_images(dir.path(), &tiles, (1000, 2000, 1020, 2020)).unwrap();
+        let merged = merge_base_map_images(
+            dir.path(),
+            &tiles,
+            (1000, 2000, 1020, 2020),
+            BaseMapImage::Slopes,
+        )
+        .unwrap();
 
         assert_eq!(merged.len(), 1);
         let (path, extent) = &merged[0];
@@ -347,6 +399,48 @@ mod tests {
             std::fs::read_to_string(dir.path().join("merged-map-slopes.pgw")).unwrap(),
             "2.0000000000\n0.0\n0.0\n-2.0000000000\n1001.000000\n2019.000000"
         );
+    }
+
+    #[test]
+    fn merges_the_vegetation_images_transparent_where_no_tile_is() {
+        let dir = tempfile::tempdir().unwrap();
+        // A 10 m tile of 1 m pixels, west of where no tile is.
+        let tile = Tile {
+            lidar_dir_path: dir.path().to_path_buf(),
+            render_dir_path: dir.path().to_path_buf(),
+            min_x: 1000,
+            min_y: 2000,
+            max_x: 1010,
+            max_y: 2010,
+        };
+        let purple = Rgba([166, 38, 255, 100]);
+        RgbaImage::from_pixel(10, 10, purple)
+            .save(tile.artifacts().base_map_png(BaseMapImage::LowVegetation))
+            .unwrap();
+        let tiles = [TileWithNeighbors {
+            laz_path: PathBuf::new(),
+            dem_path: None,
+            tile,
+            neighbors: vec![],
+        }];
+
+        let merged = merge_base_map_images(
+            dir.path(),
+            &tiles,
+            (1000, 2000, 1020, 2010),
+            BaseMapImage::LowVegetation,
+        )
+        .unwrap();
+
+        assert_eq!(merged.len(), 1);
+        assert_eq!(
+            merged[0].0,
+            dir.path().join("merged-map-low-vegetation.png")
+        );
+        let image = image::open(&merged[0].0).unwrap().into_rgba8();
+        assert_eq!(image.dimensions(), (20, 10));
+        assert_eq!(*image.get_pixel(0, 0), purple);
+        assert_eq!(image.get_pixel(19, 9)[3], 0);
     }
 
     #[test]

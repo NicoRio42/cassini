@@ -108,7 +108,7 @@ pub struct OcadArgs {
     #[arg(
         long,
         requires = "ocad",
-        help = "Export a base map for mappers to the OCAD file: the form lines whole, the contours every meter on symbol 101.002, hidden, and a slope image (slopes.png, or merged-map-slopes.png for a batch) as background map"
+        help = "Export a base map for mappers to the OCAD file: the form lines whole on symbol 103.002, the contours every meter on symbol 101.002, hidden, no cliffs, boulders nor vegetation areas, and slope, high, medium and low vegetation images (slopes.png, high_vegetation.png, medium_vegetation.png and low_vegetation.png, or merged-map-slopes.png, merged-map-high-vegetation.png... for a batch) as background maps"
     )]
     pub ocad_base_map: bool,
 }
@@ -311,7 +311,8 @@ pub struct OcadOptions {
     /// cliffs and the contours of the base map, 0 to keep every traced vertex.
     pub simplify_tolerance: f64,
     /// Export a base map for mappers: the form lines whole, the contours
-    /// every metre and the slope image as background map.
+    /// every metre, no cliffs, boulders nor vegetation areas, and the slope and
+    /// vegetation images as background maps.
     pub base_map: bool,
 }
 
